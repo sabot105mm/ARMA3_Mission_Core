@@ -130,9 +130,16 @@ MISSION_CORE_fnc_unloadTransportAbandonTruck = {
     private _cargoCount = count _placed;
     // The driver group and the truck go away together, exactly like every other truck teardown.
     private _drvGrp = _truck getVariable ["MISSION_CORE_DRIVER_GROUP", grpNull];
+    // Capture the operator seats BEFORE the truck is torn down. The cargo were just unassigned and
+    // moved out, so they must never be deleted - but the DRIVER is an operator and must go with the
+    // truck. Reading `crew _truck` alone is not enough: if the driver has already bailed (an earlier
+    // GetOut) he is no longer in `crew`, and if there is no dedicated driver group he is not caught
+    // by the group teardown either - which is exactly how a lone driver was left wandering.
+    private _drv = driver _truck;
     {
-        if (!isNull _x) then { deleteVehicle _x; };
+        if (!isNull _x && { !(_x in _placed) }) then { deleteVehicle _x; };
     } forEach (crew _truck);
+    if (!isNull _drv && { !(_drv in _placed) } && { !isNull _drv }) then { deleteVehicle _drv; };
     deleteVehicle _truck;
     if (!isNull _drvGrp) then {
         { if (!isNull _x) then { deleteVehicle _x; }; } forEach units _drvGrp;

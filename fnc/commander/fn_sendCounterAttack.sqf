@@ -99,6 +99,14 @@ MISSION_CORE_fnc_sendCounterAttack = {
     _group setVariable ["MISSION_CORE_PATROLLING", false];
     _group setVariable ["MISSION_CORE_ORDER", _order];
     _group setVariable ["MISSION_CORE_ATTACK_TARGET", _targetPos];
+    // MARKER IDENTITY. Resolve the name of the contested marker nearest _targetPos from the shared
+    // cache so the arrival waypoint can carry it to fn_assignArrivalDuty. Empty when the target is
+    // not on a known marker (then the on-foot path falls back to the plain aware patrol).
+    private _mkrName = "";
+    if (!isNil "MISSION_CORE_CACHED_POSITIONS") then {
+        private _mi = MISSION_CORE_CACHED_POSITIONS findIf { ((_x select 1) distance2D _targetPos) < 50 };
+        if (_mi >= 0) then { _mkrName = (MISSION_CORE_CACHED_POSITIONS select _mi) select 0; };
+    };
     // 1. Delete the entire waypoint list (patrol cycle included)
     [_group] call MISSION_CORE_fnc_clearGroupWaypoints;
     private _ldr = leader _group;
@@ -159,7 +167,7 @@ MISSION_CORE_fnc_sendCounterAttack = {
         // default that reaches out of the block for a variable from the caller's scope is the same
         // hazard that left _farFrom unbound in fn_getRetreatDest; every call site below now passes
         // _combatMode explicitly, so nothing is lost and the lookup is no longer cross-scope.
-        params ["_grp", "_movePos", "_moveType", "_advSpeed", ["_fireMode", "RED"], ["_wpRadius", 10]];
+        params ["_grp", "_movePos", "_moveType", "_advSpeed", ["_fireMode", "RED"], ["_wpRadius", 10], ["_arrivalMarker", ""]];
         // Keep the squad in WEDGE formation while advancing at full speed to the contested marker.
         // Set the group's own behaviour/speed explicitly (not just the waypoints) so the squad is
         // AWARE and at FULL speed from the moment the order is issued.
@@ -180,12 +188,24 @@ MISSION_CORE_fnc_sendCounterAttack = {
             _wpMove setWaypointSpeed _advSpeed;
             _wpMove setWaypointBehaviour "AWARE";
         };
+        if (_moveType == "GETOUT") then {
+            // The transported squad's own GETOUT at the ring is not left to the engine: it funnels
+            // through the SAME idempotent dismount (fn_unloadTransport, driver kept seated) that the
+            // truck's dedicated driver group fires on its TR UNLOAD, so both events unload the one
+            // truck exactly once instead of racing.
+            _wpMove setWaypointScript "fnc\commander\transport_assaultUnload.sqf";
+        };
         private _wpSad = _grp addWaypoint [_targetPos, 50];
         _wpSad setWaypointType "SAD";
         _wpSad setWaypointSpeed "FULL";
         _wpSad setWaypointBehaviour "COMBAT";
         _grp setCurrentWaypoint _wpFirst;
         _grp setCombatMode _fireMode;
+        // Attach the arrival tasking to the ADVANCE waypoint when a marker identity was supplied:
+        // crossing the ring fires fn_arrivalTasking -> fn_assignArrivalDuty.
+        if (_arrivalMarker != "") then {
+            [_grp, _wpFirst, _arrivalMarker] call MISSION_CORE_fnc_markArrivalWaypoint;
+        };
     };
 
     // Unarmed foot-transport squad: the transported group gets a GETOUT waypoint (its own units
@@ -214,6 +234,19 @@ MISSION_CORE_fnc_sendCounterAttack = {
         [_group, _truck, _side, _targetPos, 1, _unloadDist] spawn MISSION_CORE_fnc_splitAfterDismount;
     };
 
+    // On-foot arrival: advance to the marker edge. Crossing the 1.5x arrival ring fires the arrival
+    // waypoint script, which hands the squad its arrival duty (local hunt / SAD / quadrant). When the
+    // target is not on a known marker there is nothing to task against, so fall back to the plain
+    // aware patrol. The post-assault monitor still runs for the no-battle case.
+    private _sendFootArrival = {
+        if (_mkrName != "") then {
+            [_group, _dismountPos, "MOVE", _advSpeed, _combatMode, 10, _mkrName] call _addAssaultWps;
+        } else {
+            [_group, _targetPos, _side] call MISSION_CORE_fnc_footArrival;
+        };
+        [_group, _targetPos, _side] spawn MISSION_CORE_fnc_footSquadPostAssault;
+    };
+
     private _veh = vehicle _ldr;
     if (_veh != _ldr) then {
         // Already vehicle-mounted
@@ -229,7 +262,7 @@ MISSION_CORE_fnc_sendCounterAttack = {
             _wpVehStage setWaypointType "MOVE";
             _wpVehStage setWaypointSpeed _advSpeed;
             _wpVehStage setWaypointBehaviour "CARELESS";
-            [_group, _dismountPos, "MOVE", _advSpeed, _combatMode] call _addAssaultWps;
+            [_group, _dismountPos, "MOVE", _advSpeed, _combatMode, 10, _mkrName] call _addAssaultWps;
             _group setCurrentWaypoint _wpVehStage;
         } else {
             // Unarmed truck-mounted foot squad: move to 100m short of the contested center,
@@ -255,7 +288,7 @@ MISSION_CORE_fnc_sendCounterAttack = {
                     _wpGtStage setWaypointType "MOVE";
                     _wpGtStage setWaypointSpeed _advSpeed;
                     _wpGtStage setWaypointBehaviour "CARELESS";
-                    [_group, _dismountPos, "MOVE", _advSpeed, _combatMode] call _addAssaultWps;
+                    [_group, _dismountPos, "MOVE", _advSpeed, _combatMode, 10, _mkrName] call _addAssaultWps;
                     _group setCurrentWaypoint _wpGtStage;
                 } else {
                     // After everyone dismounts, split the foot infantry into a separate group so they
@@ -266,15 +299,13 @@ MISSION_CORE_fnc_sendCounterAttack = {
                 // No transport available - advance on foot, then (never SAD the center) patrol /
                 // catch the quadrant engagement on arrival.
                 diag_log format ["AI COMMAND: %1 foot patrol (%2 men) from %3 no transport - advancing on foot to %4", groupId _group, count units _group, _originName, _targetPos];
-                [_group, _targetPos, _side] call MISSION_CORE_fnc_footArrival;
-                [_group, _targetPos, _side] spawn MISSION_CORE_fnc_footSquadPostAssault;
+                call _sendFootArrival;
             };
         } else {
             // Inside 700m of the contested area - advance on foot, then (never SAD the center)
             // patrol / catch the quadrant engagement on arrival.
             diag_log format ["AI COMMAND: %1 foot patrol (%2 men) from %3 within 700m - advancing on foot to %4", groupId _group, count units _group, _originName, _targetPos];
-            [_group, _targetPos, _side] call MISSION_CORE_fnc_footArrival;
-            [_group, _targetPos, _side] spawn MISSION_CORE_fnc_footSquadPostAssault;
+            call _sendFootArrival;
         };
     };
     // Report acceptance. Every refusal above returns false; reaching here means the squad actually

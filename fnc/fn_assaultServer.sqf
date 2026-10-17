@@ -257,25 +257,11 @@ MISSION_CORE_fnc_serverSpawnTransport = {
             _arrived || { !alive _veh } || { { alive _x } count units _grp == 0 } || { time > _timeout }
         };
         if (!alive _veh || { { alive _x } count units _grp == 0 }) exitWith {};
-        _veh lock false;
-        [_veh] call MISSION_CORE_fnc_stopForDismount;
-        private _drv = driver _veh;
-        _grp leaveVehicle _veh;
-        if (!isNull _drv && { vehicle _drv == _veh }) then {
-            unassignVehicle _drv;
-            _drv leaveVehicle _veh;
-            [_drv] orderGetIn false;
-            moveOut _drv;
-        };
-        {
-            if (vehicle _x == _veh) then {
-                unassignVehicle _x;
-                _x leaveVehicle _veh;
-                [_x] orderGetIn false;
-                _x action ["getOut", _veh];
-            };
-        } forEach units _grp;
-        _veh lockCargo true;
+        // One idempotent dismount - the whole squad, driver included. The UNLOAD waypoint script
+        // (transport_unload.sqf) calls the same routine, so the poller and the waypoint can never
+        // double-eject this truck.
+        private _h = [_veh, []] call MISSION_CORE_fnc_unloadTransport;
+        waitUntil { sleep 1; scriptDone _h };
     };
 
     true
@@ -392,7 +378,7 @@ MISSION_CORE_fnc_serverGroupTryRefill = {
 // Called immediately by the request, or later by the recruit spawn queue once a safe spot frees.
 // Manpower was already charged by the caller; a failed spawn refunds it here.
 MISSION_CORE_fnc_assaultServerRequestNewSpawnNow = {
-    params ["_caller", "_side", "_template", "_targetName", "_wps", "_spawnPos", "_srcSize", "_targetPos", "_cost"];
+    params ["_caller", "_side", "_template", "_targetName", "_wps", "_spawnPos", "_srcSize", "_targetPos", "_cost", ["_srcName", ""]];
     _template params ["_grpName", "_grpUnits", "_unitCount", ["_subCat", ""], ["_catName", ""]];
     private _faction = MISSION_CORE_BLUFOR_DATA select 3;
     private _cfgPath = configFile >> "CfgGroups" >> "West" >> _faction >> _catName >> _grpName;
@@ -411,8 +397,30 @@ MISSION_CORE_fnc_assaultServerRequestNewSpawnNow = {
         [_cost] call MISSION_CORE_fnc_refundManpower;
         [_caller, "Failed to spawn group."] call MISSION_CORE_fnc_assaultServerHint;
     };
+    // CLEANUP TAG: this squad came from BIS_fnc_spawnGroup (not fn_spawnGroup), so stamp its men
+    // here for the kill registry. Vehicle hulls are tagged by safeVehicleSpawn downstream.
+    [_grp] call MISSION_CORE_fnc_tagSpawned;
 
-    [_grp, _spawnPos, [200, 200]] call MISSION_CORE_fnc_alignGroupVehiclesToRoad;
+    private _placed = [_grp, _spawnPos, [200, 200]] call MISSION_CORE_fnc_alignGroupVehiclesToRoad;
+    // ALL-OR-NOTHING BACKSTOP: the queue gate already demanded a clean column spot per hull, but a
+    // spot claimed between that gate check and this spawn leaves hulls piled at the centre. A
+    // group either lands complete or not at all - so if any hull missed its spot, tear the group
+    // down, refund the manpower and put the request at the BACK of this marker's queue.
+    private _hulls = [];
+    {
+        private _v = vehicle _x;
+        if (_v != _x && { _v isKindOf "LandVehicle" } && { _hulls findIf { _x == _v } < 0 }) then { _hulls pushBack _v; };
+    } forEach units _grp;
+    if ((count _hulls > 0) && { _placed < (count _hulls) }) exitWith {
+        { deleteVehicle _x; } forEach (units _grp);
+        { deleteVehicle _x; } forEach _hulls;
+        deleteGroup _grp;
+        [_cost] call MISSION_CORE_fnc_refundManpower;
+        if (_srcName != "") then {
+            [_srcName, "MISSION_CORE_fnc_assaultServerRequestNewSpawnNow", [_caller, _side, _template, _targetName, _wps, _spawnPos, _srcSize, _targetPos, _cost, _srcName], _caller, "MISSION_CORE_fnc_assaultMarkerColumnClear", [_srcName, count _hulls]] call MISSION_CORE_fnc_queueRecruitVehicleSpawn;
+        };
+        [_caller, format ["Not enough free safe spots at %1 for every vehicle in %2 - manpower refunded, request moved to the back of the line.", _srcName, _grpName]] call MISSION_CORE_fnc_assaultServerHint;
+    };
     // Both recruit spawn paths resolve the template straight out of CfgGroups, so an Armored pick
     // (BUS_TankPlatoon and friends) puts real crewed tanks on the map here - and they are paid for
     // out of player manpower, refunded only if the spawn itself failed. Neither path entered its
@@ -570,7 +578,7 @@ MISSION_CORE_fnc_assaultServerRequestNew = {
     // one clean road spot per LandVehicle in the template - the WHOLE group must fit before it is
     // released, and it drains only when that many spots free up. Manpower is already charged.
     private _vehCount = { _x isKindOf "LandVehicle" } count (_template select 1);
-    private _spawned = [_srcName, "MISSION_CORE_fnc_assaultServerRequestNewSpawnNow", [_caller, side _caller, _template, _targetName, _wps, _spawnPos, _srcSize, _targetPos, _cost], _caller, "MISSION_CORE_fnc_assaultMarkerColumnClear", [_srcName, _vehCount]] call MISSION_CORE_fnc_queueRecruitVehicleSpawn;
+    private _spawned = [_srcName, "MISSION_CORE_fnc_assaultServerRequestNewSpawnNow", [_caller, side _caller, _template, _targetName, _wps, _spawnPos, _srcSize, _targetPos, _cost, _srcName], _caller, "MISSION_CORE_fnc_assaultMarkerColumnClear", [_srcName, _vehCount]] call MISSION_CORE_fnc_queueRecruitVehicleSpawn;
     if (!_spawned) then {
         [_caller, format ["Safe spawn spots at %1 are occupied - the group is queued and deploys as soon as %2 vehicle slot(s) free.", _srcName, _vehCount]] call MISSION_CORE_fnc_assaultServerHint;
     };
@@ -657,7 +665,7 @@ MISSION_CORE_fnc_assaultServerRequestIdle = {
 // Called immediately by the request, or later by the recruit spawn queue once a safe spot frees.
 // Manpower was already charged by the caller; a failed spawn refunds it here.
 MISSION_CORE_fnc_assaultServerRERecruitSpawnNow = {
-    params ["_caller", "_side", "_wipedId", "_template", "_target", "_wps", "_spawnPos", "_targetPos", "_cost"];
+    params ["_caller", "_side", "_wipedId", "_template", "_target", "_wps", "_spawnPos", "_targetPos", "_cost", ["_srcName", ""]];
     _template params ["_grpName", "_grpUnits", "_unitCount", ["_subCat", ""], ["_catName", ""]];
     private _faction = MISSION_CORE_BLUFOR_DATA select 3;
     private _cfgPath = configFile >> "CfgGroups" >> "West" >> _faction >> _catName >> _grpName;
@@ -670,8 +678,27 @@ MISSION_CORE_fnc_assaultServerRERecruitSpawnNow = {
         [_cost] call MISSION_CORE_fnc_refundManpower;
         [_caller, "Failed to spawn group."] call MISSION_CORE_fnc_assaultServerHint;
     };
+    // CLEANUP TAG: re-recruit path - stamp the BIS_fnc_spawnGroup men for the kill registry.
+    [_grp] call MISSION_CORE_fnc_tagSpawned;
 
-    [_grp, _spawnPos, [200, 200]] call MISSION_CORE_fnc_alignGroupVehiclesToRoad;
+    private _placed = [_grp, _spawnPos, [200, 200]] call MISSION_CORE_fnc_alignGroupVehiclesToRoad;
+    // ALL-OR-NOTHING BACKSTOP (re-recruit): same rule as the new-deploy path - the group either
+    // lands complete on clean column spots or is torn down, refunded and re-queued last in line.
+    private _hulls = [];
+    {
+        private _v = vehicle _x;
+        if (_v != _x && { _v isKindOf "LandVehicle" } && { _hulls findIf { _x == _v } < 0 }) then { _hulls pushBack _v; };
+    } forEach units _grp;
+    if ((count _hulls > 0) && { _placed < (count _hulls) }) exitWith {
+        { deleteVehicle _x; } forEach (units _grp);
+        { deleteVehicle _x; } forEach _hulls;
+        deleteGroup _grp;
+        [_cost] call MISSION_CORE_fnc_refundManpower;
+        if (_srcName != "") then {
+            [_srcName, "MISSION_CORE_fnc_assaultServerRERecruitSpawnNow", [_caller, _side, _wipedId, _template, _target, _wps, _spawnPos, _targetPos, _cost, _srcName], _caller, "MISSION_CORE_fnc_assaultMarkerColumnClear", [_srcName, count _hulls]] call MISSION_CORE_fnc_queueRecruitVehicleSpawn;
+        };
+        [_caller, format ["Not enough free safe spots at %1 for group #%2 - manpower refunded, request moved to the back of the line.", _srcName, _wipedId]] call MISSION_CORE_fnc_assaultServerHint;
+    };
     // Both recruit spawn paths resolve the template straight out of CfgGroups, so an Armored pick
     // (BUS_TankPlatoon and friends) puts real crewed tanks on the map here - and they are paid for
     // out of player manpower, refunded only if the spawn itself failed. Neither path entered its
@@ -778,7 +805,7 @@ MISSION_CORE_fnc_assaultServerRERecruit = {
     // one clean road spot per LandVehicle in the template - the WHOLE group must fit before it is
     // released, and it drains only when that many spots free up. Manpower is already charged.
     private _vehCount = { _x isKindOf "LandVehicle" } count (_template select 1);
-    private _spawned = [_srcName, "MISSION_CORE_fnc_assaultServerRERecruitSpawnNow", [_caller, side _caller, _wipedId, _template, _target, _wps, _spawnPos, _targetPos, _cost], _caller, "MISSION_CORE_fnc_assaultMarkerColumnClear", [_srcName, _vehCount]] call MISSION_CORE_fnc_queueRecruitVehicleSpawn;
+    private _spawned = [_srcName, "MISSION_CORE_fnc_assaultServerRERecruitSpawnNow", [_caller, side _caller, _wipedId, _template, _target, _wps, _spawnPos, _targetPos, _cost, _srcName], _caller, "MISSION_CORE_fnc_assaultMarkerColumnClear", [_srcName, _vehCount]] call MISSION_CORE_fnc_queueRecruitVehicleSpawn;
     if (!_spawned) then {
         [_caller, format ["Safe spawn spots at %1 are occupied - group #%2 queued, it deploys as soon as %3 vehicle slot(s) free.", _srcName, _wipedId, _vehCount]] call MISSION_CORE_fnc_assaultServerHint;
     };

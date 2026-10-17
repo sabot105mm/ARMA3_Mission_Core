@@ -14,11 +14,12 @@
 // The dedicated driver group goes with it. That group exists only to drive the truck
 // (MISSION_CORE_DRIVER_GROUP), so it is deleted whole, exactly as fn_truckCleanupLoop does.
 //
-// SELF-DRIVE EXCEPTION. On a gun-mounted self-drive truck - the player hunt, where the SQUAD crews
-// its own truck so the leader can stay on foot - the driver is a paid combatant the marker still
-// counts. Deleting him would delete a soldier and leave his group without a transport. So on
-// self-drive the truck is deleted (the mobility resource is still lost) and the driver is only
-// unassigned and left standing. He keeps his combat value; the squad continues on foot.
+// SELF-DRIVE CASE. On a gun-mounted self-drive truck - the player hunt, where the SQUAD crews its
+// own truck so the leader can stay on foot - there is no dedicated driver group. The driver is still
+// an OPERATOR: when the truck is a loss he is deleted with the rest of the operator ledger, so he is
+// never left standing/wandering (the old "driver kept" rule is gone). CARGO/passengers are never
+// recorded as operators, so any squad riding the truck walks on untouched. If a self-drive truck is
+// worth recovering, the recoverable path in fn_getOutArmor handles it and nobody is deleted.
 //
 // CARGO SEAT - nothing is lost and nothing is deleted. This is the unassign path, and it is the
 // same one fn_splitAfterDismount uses: unassign, leave, lock cargo so the AI does not climb
@@ -50,7 +51,7 @@ MISSION_CORE_fnc_getOutTransport = {
     private _who = "crew";
     if (!isNull _unit) then { _who = name _unit };
     private _note = "";
-    if (_selfDrive) then { _note = " (self-drive, driver kept)" };
+    if (_selfDrive) then { _note = " (self-drive, operator crew removed)" };
     diag_log format ["GET-OUT: foot transport %1 - %2 left the %3 seat, truck lost%4", mapGridPosition (getPos _veh), _who, _role, _note];
     // Record the spot as an unsafe spawn so the replacement truck does not mount into the same
     // pocket, mirroring the Killed handler's own flagging, then delete the truck. deleteVehicle
@@ -61,18 +62,15 @@ MISSION_CORE_fnc_getOutTransport = {
     // driver path that unit is deleted with its group further down. Unconditional, because the
     // truck is lost at this spot whether or not a unit object was supplied.
     [getPosATL _veh] call MISSION_CORE_fnc_markUnsafeVehicleSpawn;
+    // Operator crew (driver/gunner/commander) do NOT survive as wandering infantry - delete the
+    // GetOut ledger. Cargo/passengers were never recorded, so the squad riding the truck walks on
+    // untouched. Done BEFORE the truck is deleted so the ledger is still readable. On a
+    // dedicated-driver truck this duplicates the driver-group teardown below; on a self-drive truck
+    // it is the ONLY thing that removes the driver - which is exactly the forgotten-driver bug.
+    [_veh] call MISSION_CORE_fnc_deleteGetOutOperators;
     // Unassign anyone still in a seat before the delete, so no ghost crew is left behind.
     { if (!isNull _x) then { unassignVehicle _x; _x leaveVehicle _veh; }; } forEach (crew _veh);
     deleteVehicle _veh;
-    if (_selfDrive) exitWith {
-        // Self-drive: the driver is one of the squad. He is already out of the truck (that is why
-        // this handler fired) - just make sure he is not left assigned to a vehicle that no longer
-        // exists, and leave him standing.
-        if (!isNull _unit) then {
-            unassignVehicle _unit;
-            [_unit] orderGetIn false;
-        };
-    };
     // Dedicated driver group - it exists only to drive this truck, so it goes with the truck.
     if (!isNull _drvGrp) then {
         { if (!isNull _x) then { deleteVehicle _x; }; } forEach (units _drvGrp);

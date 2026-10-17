@@ -43,6 +43,7 @@ MISSION_CORE_fnc_monitorCrew = {
             };
             if (!isNull _oldWreck) then { deleteVehicle _oldWreck; };
             private _wep = _class createVehicle _rpos;
+            [_wep] call MISSION_CORE_fnc_tagSpawned;
             _wep setPosASL _rpos;
             _grp addVehicle _wep;
             private _u = _grp createUnit [selectRandom _crewClass, _rpos, [], 0, "NONE"];

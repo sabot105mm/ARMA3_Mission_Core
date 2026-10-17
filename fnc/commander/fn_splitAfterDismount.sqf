@@ -15,21 +15,10 @@ MISSION_CORE_fnc_splitAfterDismount = {
         private _deadline = time + 600;
         while { time < _deadline && { alive _veh } && { !(isNull _grpRef) } && { { vehicle _x == _veh } count units _grpRef > 0 } } do {
             if ((_veh distance2D _tgt <= _unloadDist) || { _veh distance2D _tgt <= 50 }) then {
-                private _crew = crew _veh select { vehicle _x == _veh && { alive _x } };
-                _crew = _crew - [driver _veh];
-                // ORDERED unload, not an abandonment. Suppress the get-out handler for this truck
-                // so the routine stand-off dismount is not read as a crew abandoning the vehicle -
-                // without this, every normal unload would delete the truck mid-battle (the cargo
-                // seats would be handled as cargo, but the driver reseat below would not).
-                _veh setVariable ["MISSION_CORE_GETOUT_SUPPRESS", true];
-                { unassignVehicle _x } forEach _crew;
-                _grpRef leaveVehicle _veh;
-                { _x action ["getOut", _veh] } forEach _crew;
-                // Block the cargo seats the foot squad boarded so they never re-board the truck as
-                // it retreats; the driver seat stays open for the retreat driver. lockCargo is
-                // used instead of allowGetIn because the latter needs an array sized to the exact
-                // seat count of every truck variant (e.g. 8 for O_Truck_03_transport).
-                _veh lockCargo true;
+                // One idempotent dismount - the driver stays, the cargo steps down. This is the
+                // SAME routine the driver group's TRANSPORT UNLOAD waypoint script calls, so this
+                // poller and that waypoint can never double-eject the same truck.
+                [_veh, [driver _veh]] call MISSION_CORE_fnc_unloadTransport;
                 sleep 1;
             };
             sleep 1;
@@ -86,49 +75,16 @@ MISSION_CORE_fnc_splitAfterDismount = {
         // active here, stay eligible for the quadrant loop; otherwise patrol the marker aware/normal.
         [_newGrp, _targetPos, _side] call MISSION_CORE_fnc_footArrival;
         // A truck-delivered counter-attack foot squad now stands ON FOOT at the marker it was
-        // driving to. If a player is ACTIVELY ENGAGING that marker (a live quadrant battle), claim
-        // the squad straight into the quadrant queue - it is on foot and already heading to the
-        // contested marker, so the release step hands it a quadrant sweep instead of a generic SAD.
-        // MISSION_CORE_QUAD_ARRIVED lets the quadrant purge keep it even before its leader is inside
-        // the staging radius (it is still marching in), so it is never dropped before release.
-private _qLocI = if (isNil "MISSION_CORE_CACHED_POSITIONS") then { -1 } else { MISSION_CORE_CACHED_POSITIONS findIf { (_x select 1) distance2D _targetPos < 60 } };
-            if (_qLocI >= 0) then {
-                private _qLoc = MISSION_CORE_CACHED_POSITIONS select _qLocI;
-                private _qM = _qLoc select 0;
-                // PERMANENT RULE: outposts / light infrastructure never get quadrant engagement -
-                // a tiny marker's quad sweep collapses onto the player's feet.
-                private _qOutpost = toLower (_qLoc select 2) == "outpost";
-                private _qLightInfra = [_qLoc] call MISSION_CORE_fnc_isLightInfrastructure;
-                private _qC = _qLoc select 1;                 // marker center POSITION (cached entry index 1)
-                private _qSz = getMarkerSize _qM;              // [w, h] straight from the marker
-                private _qDir = markerDir _qM;
-                private _qSh = markerShape _qM;
-                private _qImp = _qLoc select 7;
-            // Engaged players = alive players with real knowsAbout (above the tune threshold) of any
-            // enemy near the target marker (mirrors the commander loop's quadrant trigger).
-            private _qEnemies = allUnits select { side _x getFriend _side < 0.6 && { alive _x } && { _x distance _qC < (600 + _qImp * 200) } };
-            private _qEngaged = [];
-            {
-                private _p = _x;
-                private _k = 0;
-                { private _kk = _p knowsAbout _x; if (_kk > _k) then { _k = _kk; }; } forEach _qEnemies;
-                if (_k > (["quadrantEngageKnows", 1.2] call MISSION_CORE_fnc_tune)) then { _qEngaged pushBack _p; };
-            } forEach (allPlayers select { alive _x });
-            if (count _qEngaged > 0 && { !_qLightInfra && { !_qOutpost } }) then {
-                // The nearest engaged player drives this squad's quadrant entry.
-                private _pNear = _qEngaged select 0;
-                private _pdN = _pNear distance _qC;
-                {
-                    private _dd = _x distance _qC;
-                    if (_dd < _pdN) then { _pdN = _dd; _pNear = _x; };
-                } forEach _qEngaged;
-                private _qi2 = [_qC, _qSz, _qDir, getPos _pNear, _qSh] call MISSION_CORE_fnc_quadrantOf;
-                private _qt2 = [_qC, _qSz, _qDir, getPos _pNear, (_qi2 select 1), _qSh] call MISSION_CORE_fnc_quadrantTarget;
-                if (isNil "MISSION_CORE_QUAD_BACKLOG") then { MISSION_CORE_QUAD_BACKLOG = []; };
-                _newGrp setVariable ["MISSION_CORE_QUAD_ARRIVED", true];
-                MISSION_CORE_QUAD_BACKLOG pushBack [_qM, _newGrp, getPosATL _pNear, _qi2 select 0, _qt2 select 1];
-                diag_log format ["AI COMMANDER: QUAD queued dismounted counter-attack %1 for %2 (q=%3, target %4)", groupId _newGrp, _qM, (["NE", "SE", "SW", "NW"] select (_qi2 select 0)), getPosATL _pNear];
-            };
+        // driving to. Hand it its arrival duty through the same arbiter used for an on-foot
+        // arrival: armor -> SAD, foot -> local hunt / SAD / quadrant split. Resolve the marker from
+        // the shared cache by the drop target.
+        private _mkrName = "";
+        if (!isNil "MISSION_CORE_CACHED_POSITIONS") then {
+            private _mi = MISSION_CORE_CACHED_POSITIONS findIf { ((_x select 1) distance2D _targetPos) < 50 };
+            if (_mi >= 0) then { _mkrName = (MISSION_CORE_CACHED_POSITIONS select _mi) select 0; };
+        };
+        if (_mkrName != "") then {
+            [_newGrp, _mkrName] call MISSION_CORE_fnc_assignArrivalDuty;
         };
         // One-shot post-assault re-eval: sweep the last known enemy once the marker is no longer
         // contested, then return to origin and patrol (no separate system - same transport flow).

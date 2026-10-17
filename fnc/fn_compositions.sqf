@@ -23,6 +23,7 @@ MISSION_CORE_fnc_placeComposition = {
         if (_side == WEST && { _class select [0, 2] == "O_" }) then { _class = "B_" + (_class select [2, 99]); };
         private _pos = _position getPos [_relPos distance [0,0,0], ((_relPos select 1) atan2 (_relPos select 0)) + _dir];
         private _obj = _class createVehicle _pos;
+        [_obj] call MISSION_CORE_fnc_tagSpawned;
         _obj setDir (_relDir + _dir);
         _obj setPos _pos;
         if (_obj isKindOf "StaticWeapon") then {
@@ -116,6 +117,7 @@ MISSION_CORE_fnc_spawnBigBunker = {
         private _d = sqrt ((_relX * _relX) + (_relZ * _relZ));
         private _pos = _spot getPos [_d, _ang];
         private _obj = _class createVehicle _pos;
+        [_obj] call MISSION_CORE_fnc_tagSpawned;
         _obj setDir (_relDir + _dir);
         if (_obj isKindOf "StaticWeapon") then {
             // Raw createVehicle - misses the safeVehicleSpawn funnel, so attach the get-out handler

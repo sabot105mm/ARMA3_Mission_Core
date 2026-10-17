@@ -25,7 +25,11 @@ MISSION_CORE_fnc_markSafeSpotUsed = {
 // spawn spots (and that this position actually belongs to), or ["", []] if none. Used by
 // findVehiclePos so every vehicle spawn at a marker reuses the confirmed-safe positions instead
 // of rolling a new random spot each time. Spots still inside their post-spawn temp ban are
-// dropped here; they re-enter automatically once the 30s window elapses.
+// dropped from the returned list; they re-enter automatically once the 30s window elapses.
+//
+// IMPORTANT: the marker NAME is returned whenever the location has a pool AT ALL, even if every
+// spot in it is currently banned or occupied (the spots list may come back empty). That lets the
+// caller treat the location as "pooled" and QUEUE instead of hunting for a 5th spot elsewhere.
 MISSION_CORE_fnc_getSafeVehicleSpawns = {
     params ["_pos"];
     if (isNil "MISSION_CORE_CACHED_POSITIONS") exitWith { ["", []] };
@@ -36,18 +40,19 @@ MISSION_CORE_fnc_getSafeVehicleSpawns = {
     {
         if (count _x > 1 && { (_x select 1) isEqualType [] }) then {
             private _name = _x select 0;
-            private _spots = MISSION_CORE_SAFE_VEHICLE_SPAWNS getOrDefault [_name, []];
-            if (count _spots > 0) then {
-                _spots = _spots select { !([_x] call MISSION_CORE_fnc_safeSpotBanned) };
-            };
-            if (count _spots > 0) then {
+            private _all = MISSION_CORE_SAFE_VEHICLE_SPAWNS getOrDefault [_name, []];
+            if (count _all > 0) then {
                 private _msize = if (count _x > 8) then { _x select 8 } else { [200, 200, 0] };
-                private _reach = ((_msize select 0) max (_msize select 1)) + 100;
+                // Floor the reach the same way the finders floor the box, so a small marker's pool
+                // still serves a spawn passed the small marker centre.
+                private _floor = ["safeVehicleSpawnRadius", 200] call MISSION_CORE_fnc_tune;
+                private _reach = ((_msize select 0) max (_msize select 1) max _floor) + 100;
                 private _d = _pos distance (_x select 1);
-                // Only reuse cached spots when the position actually belongs to this marker -
-                // otherwise an HQ or reinforcement base far from any town would pull spots from a
-                // distant location and spawn vehicles kilometres away.
-                if (_d < _bestD && { _d <= _reach }) then { _bestD = _d; _bestName = _name; _bestSpots = _spots; };
+                if (_d < _bestD && { _d <= _reach }) then {
+                    _bestD = _d;
+                    _bestName = _name;
+                    _bestSpots = _all select { !([_x] call MISSION_CORE_fnc_safeSpotBanned) };
+                };
             };
         };
     } forEach MISSION_CORE_CACHED_POSITIONS;

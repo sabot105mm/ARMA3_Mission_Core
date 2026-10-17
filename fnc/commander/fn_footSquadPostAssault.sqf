@@ -6,6 +6,14 @@
 // (mounting a truck if far) and patrols.
 MISSION_CORE_fnc_footSquadPostAssault = {
     params ["_grp", "_targetPos", "_side"];
+    if (isNull _grp) exitWith {};
+    // ONE-SHOT per group. Every arrival path (sendCounterAttack foot branch, splitAfterDismount,
+    // boatApproach) spawns this monitor, and with two markers contested at once the same squad
+    // could be re-dispatched inside one sweep - stacking monitors that then fight each other over
+    // the squad's waypoints. The latch guarantees a single live monitor per group; it is released
+    // when the monitor ends so a later, genuine re-dispatch starts a fresh one.
+    if (_grp getVariable ["MISSION_CORE_POST_ASSAULT", false]) exitWith {};
+    _grp setVariable ["MISSION_CORE_POST_ASSAULT", true];
     private _lastKnown = _targetPos;
     private _lastContact = time;
     private _done = false;
@@ -15,10 +23,14 @@ MISSION_CORE_fnc_footSquadPostAssault = {
         if (isNull _ldr || { !alive _ldr }) then {
             _done = true;
         } else {
-            // The commander's quadrant system may have claimed this squad mid-assault: that order
-            // owns it now, so this one-shot monitor must stop - no "5min no contact -> return to
-            // origin" yanking a squad off its quadrant patrol.
-            if ((_grp getVariable ["MISSION_CORE_ORDER", ""]) == "engage" && { (_grp getVariable ["MISSION_CORE_QUAD_MARKER", ""]) != "" }) exitWith {};
+            // The commander's quadrant system may have claimed this squad mid-assault, or the arrival
+            // arbiter handed it a SAD / local-hunt duty: that order owns it now, so this one-shot
+            // monitor must stop - no "5min no contact -> return to origin" yanking a squad off its
+            // quadrant patrol or its hunt.
+            private _gOrd = _grp getVariable ["MISSION_CORE_ORDER", ""];
+            if ((_gOrd == "engage" && { (_grp getVariable ["MISSION_CORE_QUAD_MARKER", ""]) != "" }) || { _gOrd == "sad" } || { (_grp getVariable ["MISSION_CORE_HUNT_KEY", ""]) != "" }) exitWith {
+                _grp setVariable ["MISSION_CORE_POST_ASSAULT", false];
+            };
             // Enemy the squad is actually aware of (knowsAbout > 1.2)
             private _enemy = objNull;
             {
@@ -72,4 +84,6 @@ MISSION_CORE_fnc_footSquadPostAssault = {
             };
         };
     };
+    // Release the one-shot latch so a future re-dispatch of this squad gets a fresh monitor.
+    if (!isNull _grp) then { _grp setVariable ["MISSION_CORE_POST_ASSAULT", false]; };
 };

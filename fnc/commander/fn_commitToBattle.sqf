@@ -97,10 +97,20 @@ MISSION_CORE_fnc_commitToBattle = {
                 // must NOT be re-routed to the marker center. This check is ORDER-independent because
                 // the defense watchdog can flip the group to "defend"/"attack".
                 if ((_grp getVariable ["MISSION_CORE_DISPATCH_MARKER", ""]) == (_bestMkr select 0)) then { continue; };
-                // ...or already counter-attacking this exact marker (the armor loop's guard).
+                // Fix 1 (cross-marker ping-pong). The latch above only matches the SPECIFIC best
+                // marker; with two contested markers at once the "best" oscillates as players move,
+                // so the same squad was re-committed every sweep - clearGroupWaypoints + a fresh
+                // truck mount + new MOVE/GETOUT/SAD - the "spam move / spam SAD" and the 97-line
+                // "committed ... to contested" flood. Instead: a group already engaged with ANY
+                // live contested marker is left alone. "Engaged" is ORDER attack/counterattack/
+                // reinforce (dismounted foot squads carry "attack", the armor loop "counterattack")
+                // with its ATTACK_TARGET within ~300m of a contested marker. This subsumes the old
+                // counterattack-only 200m test and is independent of WHICH marker it was sent to.
                 private _cur = _grp getVariable ["MISSION_CORE_ORDER", ""];
-                private _at = _grp getVariable ["MISSION_CORE_ATTACK_TARGET", [0, 0, 0]];
-                if (_cur == "counterattack" && { (_bestMkr select 1) distance _at < 200 }) then { continue; };
+                private _at = _grp getVariable ["MISSION_CORE_ATTACK_TARGET", []];
+                if ((_cur in ["attack", "counterattack", "reinforce"]) && { count _at >= 2 }) then {
+                    if ((_contested findIf { ((_x select 1) distance _at) < 300 }) != -1) then { continue; };
+                };
                 // SNATCH FILTER: a group being pulled into a battle is only eligible when the
                 // defender pickup rules pass (> surface-skips a far away / self-assaulting / already-
                 // there group, and asks the commander before rerouting a player assault squad).

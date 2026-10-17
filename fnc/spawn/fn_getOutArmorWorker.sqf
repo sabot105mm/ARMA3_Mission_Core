@@ -41,8 +41,13 @@ MISSION_CORE_fnc_getOutArmorWorker = {
     if (_lost) then {
         diag_log format ["GET-OUT: armor %1 at %2 abandoned by crew - %3", typeOf _veh, _grid, _why];
         _veh setVariable ["MISSION_CORE_GETOUT_WRITEOFF", _isEconomy];
+        // LOSS means the hull is beyond recovery (red damage / tracks gone / immobile). The operator
+        // crew that bailed must NOT be left wandering the map - delete them. Cargo/passengers were
+        // never recorded as operators, so they are spared. deleteVehicle does not fire Killed, so
+        // this adds no economy accounting of its own.
+        [_veh] call MISSION_CORE_fnc_deleteGetOutOperators;
     };
-    if (_lost && { !_isEconomy }) then { deleteVehicle _veh; };
+    if (_lost && { !_isEconomy }) then { [_veh, "getout loss - Killed accounting"] call MISSION_CORE_fnc_condemnVehicle; };
     if (_lost) exitWith {};
     private _crew = [];
     _crew = [_veh, _unit] call MISSION_CORE_fnc_getOutBailedCrew;
@@ -52,6 +57,10 @@ MISSION_CORE_fnc_getOutArmorWorker = {
     if (_ok) exitWith { diag_log format ["GET-OUT: armor %1 recovered - crew reboarded", typeOf _veh]; };
     diag_log format ["GET-OUT: armor %1 at %2 not recoverable in 3 attempts - escalating", typeOf _veh, _grid];
     _veh setVariable ["MISSION_CORE_GETOUT_WRITEOFF", _isEconomy];
-    if (!_isEconomy) then { deleteVehicle _veh; };
+    // The reboard attempts all failed, so the bailed operators are stranded - delete them (the loss
+    // branch above does the same) and condemn the hull instead of hard-deleting it, so the loss is
+    // queued through the tagged kill registry like every other abandoned hull.
+    [_veh] call MISSION_CORE_fnc_deleteGetOutOperators;
+    if (!_isEconomy) then { [_veh, "getout not recoverable"] call MISSION_CORE_fnc_condemnVehicle; };
 };
 diag_log format ["GETOUT WORKER: fn_getOutArmorWorker.sqf compiled, helper defined=%1", !(isNil "MISSION_CORE_fnc_getOutArmorWorker")];

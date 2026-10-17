@@ -70,31 +70,45 @@ MISSION_CORE_fnc_queueRecruitVehicleSpawn = {
     }
 };
 
-// Drain ONE queued request per marker as soon as the marker passes ITS OWN clear gate (recruit-tab
-// items wait for room in the [120,120] spawn box, assault items for a clean road-column spot per
-// LandVehicle in the group - both answered by the same vehicleSpawnRoom engine). Called from the consolidated group-maintenance loop. FIFO; a marker's backlog therefore
-// deploys the group only when ALL its spots are free, one group per open slot, never stacked.
-// Iterates a keys() snapshot so deleting an emptied marker's row mid-pass is safe.
+// Drain at most ONE queued request per marker each pass. The engine must find a spot for the
+// request's FULL requirement (recruit-tab items need room in the [120,120] spawn box; assault
+// items need a clean road-column spot per LandVehicle in the group). An entry that cannot fit is
+// moved to the BACK of the line (last in line) so it never head-of-line-blocks smaller requests
+// behind it; the first entry that DOES fit deploys now. Called from the consolidated
+// group-maintenance loop. Iterates a keys() snapshot so deleting an emptied marker's row is safe.
 MISSION_CORE_fnc_recruitVehicleQueueTick = {
     if (isNil "MISSION_CORE_RECRUIT_VEH_QUEUE") exitWith {};
     {
         private _markerName = _x;
         private _q = MISSION_CORE_RECRUIT_VEH_QUEUE getOrDefault [_markerName, []];
         if (count _q > 0) then {
-            private _head = _q select 0;
-            private _clearTest = _head param [4, "MISSION_CORE_fnc_recruitMarkerSpotClear"];
-            private _clearArgs = _head param [5, [_markerName]];
-            if (count _clearArgs == 0) then { _clearArgs = [_markerName]; };
-            if (_clearArgs call (missionNamespace getVariable [_clearTest, {}])) then {
-                private _item = _q deleteAt 0;
-                _item params ["_fncName", "_args", "_caller"];
-                diag_log format ["RECRUIT QUEUE: deploying %1 at %2 (%3 still waiting)", _fncName, _markerName, count _q];
-                try {
-                    _args call (missionNamespace getVariable [_fncName, {}]);
-                } catch {
-                    diag_log format ["RECRUIT QUEUE: %1 at %2 errored - dropped: %3", _fncName, _markerName, _exception];
+            // Rotate through the line once: deploy the first entry that fits, push any blocked
+            // entry to the back. At most ONE deploy per marker per tick.
+            private _n = count _q;
+            private _deployed = false;
+            for "_i" from 1 to _n do {
+                if (_deployed) exitWith {};
+                private _head = _q select 0;
+                private _clearTest = _head param [4, "MISSION_CORE_fnc_recruitMarkerSpotClear"];
+                private _clearArgs = _head param [5, [_markerName]];
+                if (count _clearArgs == 0) then { _clearArgs = [_markerName]; };
+                if (_clearArgs call (missionNamespace getVariable [_clearTest, {}])) then {
+                    private _item = _q deleteAt 0;
+                    _item params ["_fncName", "_args", "_caller"];
+                    diag_log format ["RECRUIT QUEUE: deploying %1 at %2 (%3 still waiting)", _fncName, _markerName, count _q];
+                    try {
+                        _args call (missionNamespace getVariable [_fncName, {}]);
+                    } catch {
+                        diag_log format ["RECRUIT QUEUE: %1 at %2 errored - dropped: %3", _fncName, _markerName, _exception];
+                    };
+                    _deployed = true;
+                } else {
+                    // Blocked right now - last in line.
+                    private _item = _q deleteAt 0;
+                    _q pushBack _item;
                 };
             };
+            MISSION_CORE_RECRUIT_VEH_QUEUE set [_markerName, _q];
         };
         if (count _q == 0) then { MISSION_CORE_RECRUIT_VEH_QUEUE deleteAt _markerName; };
     } forEach (keys MISSION_CORE_RECRUIT_VEH_QUEUE);

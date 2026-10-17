@@ -183,6 +183,11 @@ MISSION_CORE_fnc_proximitySpawner = {
                         if ((_uPos distance2D _locPos) - _edge < _edgeGuard) exitWith { _underAttack = true; };
                     } forEach _snapUnits;
                     if (!_underAttack) then {
+                        // FALLBACK DEAD SWEEP. The player has moved away (or the marker "gave up"),
+                        // so the ground behind them is no longer watched. Reap any mission-spawned
+                        // corpses/wrecks left around this marker that the death-time registry did
+                        // not catch. Uses the tagged live lists, not the world `allDead` list.
+                        [_locName, _locPos, _despawnDist] call MISSION_CORE_fnc_sweepMarkerSpawned;
                         [_locName, _locPos] call MISSION_CORE_fnc_despawnLocation;
                     };
                 };

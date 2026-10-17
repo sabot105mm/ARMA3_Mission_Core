@@ -214,6 +214,20 @@ MISSION_CORE_fnc_abstractLegDispatch = {
     if !(_speed isEqualType 1) then { _speed = 14; };
     if (_speed <= 0) then { _speed = 14; };
     private _plan = [_fromName, _toName, _speed] call MISSION_CORE_fnc_routePlan;
+    // TERRAIN FALLBACK. routePlan straight-falls when no road route exists, which is exactly
+    // the straight-across-the-map look this fallback exists to avoid for a long troop leg.
+    // Only when routePlan did NOT find a real road route (index 4 false) - a real route is
+    // never overridden - and only when the terrain router yields a usable dry-land curve.
+    // Any failure leaves _plan untouched, so the worst case is today's straight line.
+    if (!(_plan select 4) && { (["terrainRouteEnabled", 1] call MISSION_CORE_fnc_tune) > 0 } && { !isNil "MISSION_CORE_fnc_terrainRoute" }) then {
+        private _tr = [_gateFrom, _gateTo] call MISSION_CORE_fnc_terrainRoute;
+        if (((count (_tr select 0)) >= 2) && { (_tr select 2) > 0 }) then {
+            _plan set [0, _tr select 0];
+            _plan set [1, _tr select 1];
+            _plan set [2, _tr select 2];
+            _plan set [3, (_tr select 2) / _speed];
+        };
+    };
     private _path = _plan select 0;
     private _cum = _plan select 1;
     private _travel = _plan select 3;
@@ -327,6 +341,17 @@ MISSION_CORE_fnc_abstractClaimedSquad = {
         _cum = _plan select 1;
         _dist = _plan select 2;
         _travel = _plan select 3;
+        // TERRAIN FALLBACK, same rule as the conjure path above: only when routePlan found no
+        // real road route, substitute a dry-land curve when the terrain router can build one.
+        if (!(_plan select 4) && { (["terrainRouteEnabled", 1] call MISSION_CORE_fnc_tune) > 0 } && { !isNil "MISSION_CORE_fnc_terrainRoute" }) then {
+            private _tr = [_startPos, _targetPos] call MISSION_CORE_fnc_terrainRoute;
+            if (((count (_tr select 0)) >= 2) && { (_tr select 2) > 0 }) then {
+                _path = _tr select 0;
+                _cum = _tr select 1;
+                _dist = _tr select 2;
+                _travel = _dist / _speed;
+            };
+        };
     };
     if (count _path < 2 || { count _cum < 2 } || { _travel <= 0 }) then {
         // No named-pair route (no target marker, or routePlan declined). A straight line crosses

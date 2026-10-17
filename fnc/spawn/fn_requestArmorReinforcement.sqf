@@ -296,10 +296,14 @@ MISSION_CORE_fnc_tankOrderTick = {
         if (_players findIf { _x distance _dest < _radius } == -1) then { continue; };
         if ([_o] call MISSION_CORE_fnc_materializeArmorOrder) then {
             diag_log format ["DYNAMIC TANK ORDER: %1 -> %2 delivered near a player", _o select 1, _o select 2];
+            MISSION_CORE_ARMOR_ORDERS set [_forEachIndex, []];
         } else {
-            diag_log format ["DYNAMIC TANK ORDER: %1 -> %2 arrived but could not be placed - order dropped", _o select 1, _o select 2];
+            // No safe spot right now - NEVER drop a paid-for tank and never force it onto an
+            // occupied one. Hold the order and retry after its travel time (queue, last in line);
+            // the array element is mutated in place so the order stays in the list.
+            _o set [9, time];
+            diag_log format ["DYNAMIC TANK ORDER: %1 -> %2 arrived but no safe spot - order held in queue", _o select 1, _o select 2];
         };
-        MISSION_CORE_ARMOR_ORDERS set [_forEachIndex, []];
     } forEach MISSION_CORE_ARMOR_ORDERS;
     MISSION_CORE_ARMOR_ORDERS = MISSION_CORE_ARMOR_ORDERS select { count _x > 0 };
 };

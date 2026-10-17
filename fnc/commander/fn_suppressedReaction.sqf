@@ -28,15 +28,12 @@ MISSION_CORE_fnc_onSuppressed = {
         // the truck can drive on / withdraw.
         [_grp, _veh] spawn {
             params ["_g", "_v"];
-            [_v] call MISSION_CORE_fnc_stopForDismount;
+            // One idempotent dismount with the driver kept seated; afterwards the kept driver is
+            // told to follow his group so the truck can drive on / withdraw instead of sitting at
+            // the bail-out point.
+            [_v, [driver _v]] call MISSION_CORE_fnc_unloadTransport;
             private _drv = driver _v;
-            private _crew = crew _v select { alive _x && { vehicle _x == _v } };
-            _crew = _crew - [_drv];
-            { unassignVehicle _x; } forEach _crew;
-            _g leaveVehicle _v;
-            { _x action ["getOut", _v]; } forEach _crew;
             if (!isNull _drv && { vehicle _drv == _v }) then { _drv doFollow (leader (group _drv)); };
-            _v lockCargo true;
         };
         diag_log format ["AI DEFENSE: %1 suppressed in truck - unloading early under fire", groupId _grp];
         false

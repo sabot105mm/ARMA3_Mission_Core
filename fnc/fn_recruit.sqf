@@ -1612,30 +1612,12 @@ MISSION_CORE_fnc_recruitSpawnTransport = {
             _arrived || { !alive _veh } || { { alive _x } count units _grp == 0 } || { time > _timeout }
         };
         if (!alive _veh || { { alive _x } count units _grp == 0 }) exitWith {};
-        _veh lock false;
-        // Stop the truck before forcing anyone out - this fallback can fire while the truck is still
-        // rolling toward the drop area, and moveOut/getOut from a moving vehicle kills the ejected men.
-        // Shared stop routine (see fn_stopForDismount.sqf).
-        [_veh] call MISSION_CORE_fnc_stopForDismount;
-        private _drv = driver _veh;
-        // leaveVehicle (group + unit) kills the re-boarding loop; orderGetIn false alone leaves
-        // the AI spamming "get back in" while lockCargo refuses them.
-        _grp leaveVehicle _veh;
-        if (!isNull _drv && { vehicle _drv == _veh }) then {
-            unassignVehicle _drv;
-            _drv leaveVehicle _veh;
-            [_drv] orderGetIn false;
-            moveOut _drv;
-        };
-        {
-            if (vehicle _x == _veh) then {
-                unassignVehicle _x;
-                _x leaveVehicle _veh;
-                [_x] orderGetIn false;
-                _x action ["getOut", _veh];
-            };
-        } forEach units _grp;
-        _veh lockCargo true;
+        // One idempotent dismount - the whole squad, driver included. transport_unload.sqf (the
+        // UNLOAD waypoint script) calls the same routine, so this poller and the waypoint can never
+        // double-eject this truck. The routine does not touch the group's waypoints, so the
+        // hand-drawn chain is still applied exactly once, by transport_unload.sqf.
+        private _h = [_veh, []] call MISSION_CORE_fnc_unloadTransport;
+        waitUntil { sleep 1; scriptDone _h };
     };
 
     true

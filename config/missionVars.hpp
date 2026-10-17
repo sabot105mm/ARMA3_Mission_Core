@@ -305,6 +305,12 @@ class MISSION_CORE_TUNE {
     supplyRouteRelayCandidates = 8;   // max corridor markers ranked per refusal; when none sit in the
                                       // band (an ocean crossing) the closest few overall still qualify
     supplyRouteRelayMaxHops = 3;      // max intermediate markers in a relay chain
+    // ----- Terrain fallback router (fn_terrainRoute.sqf) -----
+    // Used ONLY when the road router finds no route, for troop legs and armour orders.
+    // Supplies keep their straight-line fallback. 0 = disabled (falls back to today's straight line).
+    terrainRouteEnabled = 1;          // 1 = draw a dry-land curve instead of a straight line when no road route exists
+    terrainRouteMaxCells = 2500;      // grid cell budget; the cell size coarsens to fit, capped at 250m
+    terrainRouteMaxExpansions = 8000; // A* expansion cap; on overflow the pair keeps its straight line
     convoySupplyPerTruck = 100;      // supply cargo carried by one truck
     convoyColumnMax = 6;             // trucks in one convoy
     convoyColumnSpacing = 14;        // echelon spacing between trucks (m)
@@ -488,6 +494,18 @@ class MISSION_CORE_TUNE {
     stuckVehicleTime = 240;
     stuckVehicleTick = 30;
 
+    // ----- Arrival tasking (fn_assignArrivalDuty / fn_issueSadDuty / fn_localHuntSweep) -----
+    // A committed group is handed its duty when it CROSSES the arrival ring (arrivedRadiusFactor x
+    // marker radius) via the arrival waypoint script. Armor always SADs; foot squads either local-
+    // hunt (bounded, if a visible target exists) or split SAD / quadrant. Duties expire so a later
+    // battle can re-task the squad.
+    arrivedRadiusFactor = 1.5;           // arrival ring = this x marker radius (waypoint completion)
+    arrivalDutyMinutes = 10;             // SAD duty holds for this long, then releases
+    arrivalSadKnows = 0.7;               // knowsAbout needed to SAD the closest visible target
+    localHuntMaxPerMarker = 2;           // concurrent local hunts allowed per contested marker
+    localHuntMinutes = 10;               // local hunt runs for this long, then releases
+    localHuntRadius = 250;               // local hunt sweep radius around the marker
+
     // ----- Drowned armour recovery (fn_vehicleDrowned.sqf) -----
     // How many times a group may drown before the hull is written off. 1 = rescue
     // never, write off on the first drowning. 2 = rescue once, then write off if it
@@ -610,6 +628,12 @@ class MISSION_CORE_TUNE {
 
     // from fn_quadrantEngage.sqf
     lightInfraPatrolRadius = 300;
+
+    // from fn_findFlatSpawns.sqf / fn_findVehiclePos.sqf / fn_findVehicleColumnPos.sqf
+    // Minimum half-extent (m) of the safe vehicle-spawn box around a marker centre. Only
+    // markers SMALLER than this in a given axis are widened to it, so tiny outposts still get a
+    // usable search area. Searches never reach past this box - when it is full the request queues.
+    safeVehicleSpawnRadius = 200;
 
     // from fn_aiCommanderLoop.sqf
     quadrantEngageKnows = 1.2;

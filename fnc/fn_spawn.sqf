@@ -3,6 +3,13 @@ call compile preprocessFileLineNumbers "fnc\spawn\fn_isClearOfTerrain.sqf";
 call compile preprocessFileLineNumbers "fnc\spawn\fn_findDefenseAxis.sqf";
 call compile preprocessFileLineNumbers "fnc\spawn\fn_clearNearbyWrecks.sqf";
 diag_log format ["WRECK SWEEP LOAD: fn_clearNearbyWrecks.sqf compiled, helper defined=%1", !(isNil "MISSION_CORE_fnc_clearNearbyWrecks")];
+call compile preprocessFileLineNumbers "fnc\spawn\fn_tagSpawned.sqf";
+diag_log format ["SPAWN TAG LOAD: fn_tagSpawned.sqf compiled, helper defined=%1", !(isNil "MISSION_CORE_fnc_tagSpawned")];
+call compile preprocessFileLineNumbers "fnc\spawn\fn_isMissionSpawned.sqf";
+call compile preprocessFileLineNumbers "fnc\spawn\fn_condemnVehicle.sqf";
+call compile preprocessFileLineNumbers "fnc\spawn\fn_deadCleanupLoop.sqf";
+call compile preprocessFileLineNumbers "fnc\commander\fn_abandonedVehicleCleanupLoop.sqf";
+call compile preprocessFileLineNumbers "fnc\spawn\fn_sweepMarkerSpawned.sqf";
 call compile preprocessFileLineNumbers "fnc\spawn\fn_ellipseRadius.sqf";
 call compile preprocessFileLineNumbers "fnc\spawn\fn_markUnsafeVehicleSpawn.sqf";
 call compile preprocessFileLineNumbers "fnc\spawn\fn_isUnsafeVehicleSpawn.sqf";
@@ -18,6 +25,7 @@ call compile preprocessFileLineNumbers "fnc\spawn\fn_safeWaypointPos.sqf";
 call compile preprocessFileLineNumbers "fnc\spawn\fn_liftSpawn.sqf";
 call compile preprocessFileLineNumbers "fnc\spawn\fn_safeVehicleSpawn.sqf";
 diag_log format ["SAFEVEHICLE LOAD: fn_safeVehicleSpawn.sqf compiled, helper defined=%1", !(isNil "MISSION_CORE_fnc_safeVehicleSpawn")];
+call compile preprocessFileLineNumbers "fnc\spawn\fn_checkSpawnHealth.sqf";
 // CREW GET-OUT LIFECYCLE. One role script per vehicle kind, plus the shared classifier /
 // exclusion gate / relocator / attach point. Registered here because fn_safeVehicleSpawn is the
 // single funnel that attaches the handler to every hull it creates.

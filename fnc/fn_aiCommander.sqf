@@ -1,5 +1,6 @@
 // Loader: compiles every function from the split fnc\commander\ folder in source order.
 call compile preprocessFileLineNumbers "fnc\commander\fn_stopForDismount.sqf";
+call compile preprocessFileLineNumbers "fnc\commander\fn_unloadTransport.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_aggression.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_getMarkerValue.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_getTargetPriority.sqf";
@@ -129,4 +130,13 @@ call compile preprocessFileLineNumbers "fnc\commander\fn_groupMaintenance.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_defenseSpotLoop.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_truckCleanupLoop.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_orderedVehicleCleanup.sqf";
+// ARRIVAL TASKING. A committed group gets an arrival waypoint (fn_markArrivalWaypoint) whose
+// attached script (fnc\commander\fn_arrivalTasking.sqf, loaded by path, never compiled) fires when
+// it crosses the 1.5x marker-radius ring and calls fn_assignArrivalDuty: armor -> SAD, foot -> local
+// hunt / SAD / quadrant. fn_localHuntSweep owns the local-hunt registry (fn_localHuntLive).
+call compile preprocessFileLineNumbers "fnc\commander\fn_nearestVisibleTarget.sqf";
+call compile preprocessFileLineNumbers "fnc\commander\fn_markArrivalWaypoint.sqf";
+call compile preprocessFileLineNumbers "fnc\commander\fn_issueSadDuty.sqf";
+call compile preprocessFileLineNumbers "fnc\commander\fn_localHuntSweep.sqf";
+call compile preprocessFileLineNumbers "fnc\commander\fn_assignArrivalDuty.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_quadrantEngage.sqf";

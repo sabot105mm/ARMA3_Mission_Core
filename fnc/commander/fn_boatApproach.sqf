@@ -60,6 +60,7 @@ MISSION_CORE_fnc_mountFootInBoats = {
         private _ang = 360 * (_b + 1) / 5;
         private _bpos = [(_p select 0) + (sin _ang) * (15 + _b * 8), (_p select 1) + (cos _ang) * (15 + _b * 8), 0];
         private _bt = createVehicle [_boatClass, _bpos, [], 0, "CAN_COLLIDE"];
+        [_bt] call MISSION_CORE_fnc_tagSpawned;
         _bt setDir (_ang + 90);
         _boats pushBack _bt;
     };

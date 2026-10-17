@@ -210,8 +210,33 @@ MISSION_CORE_fnc_attachGetOut = {
     _veh setVariable ["MISSION_CORE_GETOUT_WATCH", true];
     _veh addEventHandler ["GetOut", {
         params ["_vehicle", "_role", "_unit", "_turret", "_isEject"];
+        // OPERATOR CREW LEDGER. Remember every AI that leaves an OPERATOR seat (driver/gunner/
+        // commander) by name, on the vehicle. Cargo/passengers are deliberately NOT recorded.
+        // A GetOut resolution that ends in a LOSS deletes this ledger's units (no wandering crew)
+        // while sparing cargo; a resolution that RECOVERS (relocate + reboard) keeps everyone.
+        // Recorded here, before the dispatcher's one-shot latch, so all three crew are captured
+        // even though the dispatcher only runs its role script for the first one.
+        if ((_role in ["driver", "gunner", "commander"]) && { !isNull _unit } && { !isPlayer _unit }) then {
+            private _ops = _vehicle getVariable ["MISSION_CORE_GETOUT_OPERATORS", []];
+            if (!(_unit in _ops)) then {
+                _ops pushBack _unit;
+                _vehicle setVariable ["MISSION_CORE_GETOUT_OPERATORS", _ops];
+            };
+        };
         [_vehicle, _role, _unit, _turret, _isEject] call MISSION_CORE_fnc_getOutDispatch;
     }];
+};
+
+// Delete the operator crew this vehicle's GetOut ledger recorded, sparing cargo/passengers. Called
+// ONLY on a resolution that ends in a LOSS - never on the recoverable relocate-and-reboard path.
+MISSION_CORE_fnc_deleteGetOutOperators = {
+    params ["_veh"];
+    if (isNull _veh) exitWith {};
+    private _ops = _veh getVariable ["MISSION_CORE_GETOUT_OPERATORS", []];
+    {
+        if (!isNull _x && { !isPlayer _x } && { alive _x }) then { deleteVehicle _x; };
+    } forEach _ops;
+    _veh setVariable ["MISSION_CORE_GETOUT_OPERATORS", []];
 };
 
 // ------------------------------------------------------------------------------------------

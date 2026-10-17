@@ -162,5 +162,8 @@ MISSION_CORE_fnc_spawnGroup = {
         leader _grp setVariable ["MISSION_CORE_PATROLLING", true];
     };
     diag_log format ["SPAWN DEBUG: group=%1 type=%2 side=%3 imp=%4 foot=%5", groupId _grp, _groupType, _side, _importance, _isFoot];
+    // CLEANUP TAG: every man in this squad (created men, crew-backfill crew) is stamped so the
+    // kill registry can reap its dead. Vehicles were already tagged inside safeVehicleSpawn.
+    [_grp] call MISSION_CORE_fnc_tagSpawned;
     _grp
 };

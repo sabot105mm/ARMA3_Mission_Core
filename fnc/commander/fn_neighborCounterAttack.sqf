@@ -186,6 +186,7 @@ MISSION_CORE_fnc_neighborCounterAttack = {
 
     if (_pool <= 10) exitWith {
         diag_log format ["DYNAMIC REINF POOL: %1 pool too small (pool=%2 <= 10, sent=%3/%4) - giving up support", _locName, _pool, _sentTotal, _cap];
+        [_locName, _locPos, _side, _importance] call MISSION_CORE_fnc_captureMarkerForPlayers;
     };
 
     // ---- AMMO: already applied PER PROVIDER, in fn_reinforceBudget ----

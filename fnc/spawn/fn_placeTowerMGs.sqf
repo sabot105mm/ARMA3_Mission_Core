@@ -94,6 +94,7 @@ MISSION_CORE_fnc_placeTowerMGs = {
             private _deckPos = _top select _i;
             if (count _hmgPool > 0) then {
                 private _wep = createVehicle [selectRandom _hmgPool, _deckPos, [], 0, "CAN_COLLIDE"];
+                [_wep] call MISSION_CORE_fnc_tagSpawned;
                 _wep setPosATL [_deckPos select 0, _deckPos select 1, (_deckPos select 2) + 0.15];
                 _wep setDir ((getDir _b + 180) mod 360);
                 //_wep setVectorUp [0, 0, 1];

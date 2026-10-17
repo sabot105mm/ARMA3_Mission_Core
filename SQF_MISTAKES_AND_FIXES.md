@@ -503,6 +503,112 @@ runtime type error that no brace counter or pattern matcher can see.
 
 ---
 
+## 15. Collapsing an `if / else` tail dropped a closing brace
+
+**Mistake.** While routing the transport-unload paths through one helper, I collapsed the two identical
+tails of a nested branch into a single `call`. The original was:
+
+```sqf
+if (condA) then {
+    ...
+    if (condB) then {
+        ...
+    } else {
+        ...
+        [_group, _targetPos, _side] call MISSION_CORE_fnc_footArrival;
+        [_group, _targetPos, _side] spawn MISSION_CORE_fnc_footSquadPostAssault;
+    };                       // <-- closes the condB-else
+} else {
+    [_group, _targetPos, _side] call MISSION_CORE_fnc_footArrival;
+    [_group, _targetPos, _side] spawn MISSION_CORE_fnc_footSquadPostAssault;
+};
+```
+
+I replaced each pair of body lines with `call _sendFootArrival;` but kept only ONE `};` where TWO were
+needed - the `};` that closed the `condB` `else` block was swallowed:
+
+```sqf
+        call _sendFootArrival;
+    } else {                 // <-- the condB-else `};` in front of this went missing
+```
+
+**RPT.**
+```
+Error in expression <
+MISSION_CORE_fnc_sendCounterAttack = {
+params ["_group", "_targetPos", ["_targ>
+  Error position: <
+params ["_group", "_targetPos", ["_targ>
+Error Missing }
+File ...fn_sendCounterAttack.sqf..., line 2
+```
+
+**Cause.** The file's braces no longer balanced, so the parser ran past the end of the `= { ... }`
+function literal looking for its close and reported `Missing }` against the **first line of the
+function** (`line 2`), *not* the edited lines. The line number is the function header because that is
+where the unterminated literal began. Because a parse error is **file-wide**, every `MISSION_CORE_fnc_*`
+the file defines goes undefined downstream, so the loud symptom is a cascade of `Undefined variable`
+errors at call sites hundreds of lines away (Rule 1: fix the highest RPT line first).
+
+**Fix.** Re-add the missing `};` so the inner `else` closes before the outer `else` opens:
+
+```sqf
+        call _sendFootArrival;
+    };                       // close the condB-else
+} else {                     // outer else
+    call _sendFootArrival;
+};
+```
+
+**Lesson.** When you collapse or re-nest `if / else` chains, **re-count the braces of the edited region
+before saving** - do not trust the indentation, which still looked correct. A `Missing }` / `Missing ]`
+reported at the function's **first line** is a brace imbalance somewhere in its body; go find the region
+you last touched, not the reported line.
+
+---
+
+## 16. `isNull` on a waypoint — "Type Array"
+
+**Mistake.** Guarded a helper's waypoint argument the same way I guard a group or an object, on the
+assumption that a waypoint is a distinct type:
+
+```sqf
+MISSION_CORE_fnc_markArrivalWaypoint = {
+    params ["_grp", "_wp", "_markerName"];
+    if (isNull _grp || { isNull _wp } || { _markerName == "" }) exitWith {};
+```
+
+**RPT.**
+```
+Error in expression <", "_markerName"];
+if (isNull _grp || { isNull _wp } || { _markerName == "" }) e>
+  Error position: <isNull _wp } || { _markerName == "" }) e>
+Error isnull: Type Array, expected Object,Group,Script,Config entry,Display (dialog),Control,Network Object,Team member,Task,Diary record,Location
+File ...fn_markArrivalWaypoint.sqf..., line 8
+```
+
+**Cause.** A **waypoint is an ARRAY** (`[group, index]`) in SQF, so `isNull` rejects it. This is a
+**runtime** error, not a parse error: the file still compiles, `sendCounterAttack` and every other
+function in it keep working, and the failure surfaces only when that exact line executes. That is why
+the "advancing on foot" log line prints right before the crash - the mission kept running until the
+arrival-waypoint attach fired.
+
+**Fix.** Guard on arity, and only after the `isNull` checks that are valid for their own types:
+
+```sqf
+if (isNull _grp || { _markerName == "" }) exitWith {};
+if (!(_wp isEqualType [])) exitWith {};
+if ((count _wp) < 2) exitWith {};
+```
+
+**Lesson.** `isNull` is defined only for Object, Group, Script, Config entry, Display, Control, Network
+Object, Team member, Task, Diary record and Location. **A waypoint is not one of them — it is an
+array.** Never `isNull` a waypoint (or any SQF array); test arity / `isEqualType []` instead. And note
+this fault is *runtime*, not a parse error, so unlike section 15 it does not cascade — it fires exactly
+at the bad line and nowhere else.
+
+---
+
 ## Rules to follow when writing SQF in this mission
 
 1. **Fix the highest RPT line number first.** It is the root cause; everything below it is cascade.
@@ -542,3 +648,11 @@ runtime type error that no brace counter or pattern matcher can see.
 19. **Geometry predicates take positions, never agents.** If a block is shared between call sites,
     every caller must `getPos _x` before calling — a mixed call site raises a runtime `select`-on-
     Object type error that all static validators pass clean. See section 14.
+20. **A `Missing }` / `Missing ]` reported at the function's first line is a brace imbalance in the
+    body.** SQF points at the `= { ... }` header because the literal never closed; the real defect is
+    wherever you last re-nested an `if / else`. Re-count the braces of the edited region — never trust
+    the indentation, which still looks correct. See section 15.
+21. **`isNull` does not accept waypoints (or any array).** A waypoint is `[group, index]`, so
+    `isNull _wp` raises "Type Array, expected Object,Group,...". Guard a waypoint on arity
+    (`count _wp >= 2`) / `isEqualType []` instead — after the `isNull` checks for its group/object
+    arguments. See section 16.

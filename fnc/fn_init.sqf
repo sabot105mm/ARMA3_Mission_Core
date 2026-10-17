@@ -24,6 +24,10 @@ if (isServer) then {
     // The lazy road-network caches live in their own file so the router stays a router.
     call compile preprocessFileLineNumbers "fnc\fn_routeCaches.sqf";
     call compile preprocessFileLineNumbers "fnc\fn_supplyRoutes.sqf";
+    // Synchronous dry-land fallback router. Compiled straight after the road router because it
+    // reuses routeCum from it and is only ever consulted when routePlan finds no road route.
+    // Defines no state at load time - its cache is created on first use.
+    call compile preprocessFileLineNumbers "fnc\fn_terrainRoute.sqf";
     // Stride-walk waypoint builder. Compiled here because it calls convoyPosAt from the
     // router above, and it is consumed by the supply convoys, the tank columns and the
     // abstract troop legs - all of which need it before they issue a single waypoint.
@@ -388,6 +392,8 @@ if (isServer) then {
     [] spawn MISSION_CORE_fnc_defenseSpotLoop;
     [] spawn MISSION_CORE_fnc_truckCleanupLoop;
     [] spawn MISSION_CORE_fnc_orderedVehicleCleanupLoop;
+    [] spawn MISSION_CORE_fnc_deadCleanupLoop;
+    [] spawn MISSION_CORE_fnc_abandonedVehicleCleanupLoop;
     [] spawn MISSION_CORE_fnc_convoyLoop;
     [] spawn MISSION_CORE_fnc_reconLoop;
     MISSION_CORE_TANK_LOOP_HANDLE = [] spawn MISSION_CORE_fnc_tankOrderLoop;
@@ -407,6 +413,15 @@ if (isServer) then {
     addMissionEventHandler ["EntityKilled", {
         params ["_unit", "_killer", "_instigator", "_useEffects"];
         if (isNull _unit) exitWith {};
+        // CLEANUP REGISTRY. Anything the mission spawned (men OR vehicles/statics; see
+        // MISSION_CORE_fnc_tagSpawned / fn_isMissionSpawned) that has just died is queued here.
+        // The periodic fn_deadCleanupLoop deletes exactly this list, so we never scan `allDead` on
+        // every vehicle spawn. Registered on the SAME single server handler as the spawn-queue wake,
+        // so this costs no extra handler and covers wrecks and corpses alike.
+        if ([_unit] call MISSION_CORE_fnc_isMissionSpawned) then {
+            if (isNil "MISSION_CORE_SPAWNED_DEAD") then { MISSION_CORE_SPAWNED_DEAD = []; };
+            MISSION_CORE_SPAWNED_DEAD pushBack _unit;
+        };
         private _grp = group _unit;
         if (isNull _grp) exitWith {};
         if (_grp getVariable ["MISSION_CORE_REDFOR", false] || { _grp getVariable ["MISSION_CORE_BLUFOR", false] }) then {

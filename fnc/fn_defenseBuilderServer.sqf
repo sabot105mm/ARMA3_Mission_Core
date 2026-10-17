@@ -50,6 +50,7 @@ MISSION_CORE_fnc_builderSpawnDefense = {
         case "emplace": {
             _grp = createGroup WEST;
             private _wep = createVehicle [_class, [_pos] call MISSION_CORE_fnc_liftSpawn, [], 0, "CAN_COLLIDE"];
+            [_wep] call MISSION_CORE_fnc_tagSpawned;
             _wep setDir _dir;
             _grp addVehicle _wep;
             // Emplacements are built with a raw createVehicle, so they never pass through
@@ -65,6 +66,7 @@ MISSION_CORE_fnc_builderSpawnDefense = {
         case "barrier";
         case "sandbag": {
             private _obj = createVehicle [_class, [_pos] call MISSION_CORE_fnc_liftSpawn, [], 0, "CAN_COLLIDE"];
+            [_obj] call MISSION_CORE_fnc_tagSpawned;
             _obj setDir _dir;
             _obj setPos _pos;
             _objs = [_obj];

@@ -360,6 +360,10 @@ MISSION_CORE_fnc_serverGarrisonDeploy = {
     };
     if (!_proceed) exitWith { };
 
+    // CLEANUP TAG: squad spawned via BIS_fnc_spawnGroup (or the manual createUnit fallback),
+    // neither of which tags - stamp its men here for the kill registry.
+    [_grp] call MISSION_CORE_fnc_tagSpawned;
+
     // BIS_fnc_spawnGroup drops vehicles wherever the config formation lands - pull them back
     // onto a road column near the marker so recruited motorized/mech squads deploy on the road.
     [_grp, _markerPos, _markerSize] call MISSION_CORE_fnc_alignGroupVehiclesToRoad;
@@ -800,6 +804,8 @@ MISSION_CORE_fnc_garrisonRefillRespawnSquad = {
         { _grp createUnit [_x, _spawnPos, [], 10, "FORM"]; } forEach (_template select 1);
     };
     if (isNull _grp) exitWith { grpNull };
+    // CLEANUP TAG: garrison refill squad - stamp its men for the kill registry.
+    [_grp] call MISSION_CORE_fnc_tagSpawned;
     // Pull the spawned squad's vehicles onto a road column near the marker.
     [_grp, _markerPos, _markerSize] call MISSION_CORE_fnc_alignGroupVehiclesToRoad;
     _grp setVariable ["MISSION_CORE_BLUFOR", true];
