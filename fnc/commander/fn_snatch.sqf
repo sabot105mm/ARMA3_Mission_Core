@@ -71,6 +71,11 @@ MISSION_CORE_fnc_canSnatchGroup = {
     params ["_grp", "_defendMarker", "_defendPos"];
     private _ldr = leader _grp;
     if (isNull _ldr || { !alive _ldr }) exitWith { false };
+    // Rule 0 (TASK AUTHORITY): a squad the commander is already using - held on a hunt / quadrant /
+    // SAD / defend lock, queued for a quadrant release, riding its transport, or out on its own
+    // attack march - is not available. This is the one shared busy-test, so every caller asks the
+    // same question instead of keeping its own copy of it.
+    if !([_grp] call MISSION_CORE_fnc_groupFree) exitWith { false };
     // Rule 1: beyond 1000m of the defend marker - never pulled.
     if (_ldr distance2D _defendPos > (["commanderSnatchRange", 1000] call MISSION_CORE_fnc_tune)) exitWith { false };
     // Rule 2: mid-assault on its OWN target - the leader is within a small buffer of its own

@@ -267,6 +267,25 @@ MISSION_CORE_fnc_serverSpawnTransport = {
     true
 };
 
+// Re-arms every vehicle the group is riding in to the CLASS-DEFAULT ammo loadout, touching nothing
+// else (no men, no damage, no fuel). Called the instant a staged squad is released and sent in, so a
+// group that was shot up while it waited at the staging edge rolls forward topped up. setVehicleAmmoDef
+// (class-relative) is the same rule the refill path uses, not setVehicleAmmo (relative to what is left).
+MISSION_CORE_fnc_rearmGroupVehicles = {
+    params ["_grp"];
+    if (isNull _grp) exitWith {};
+    private _done = [];
+    {
+        private _v = vehicle _x;
+        if (_v != _x && { alive _v }) then {
+            if ((_done findIf { _x == _v }) < 0) then {
+                _done pushBack _v;
+                _v setVehicleAmmoDef 1;
+            };
+        };
+    } forEach units _grp;
+};
+
 // One refill attempt for a holding attack group (status must be "hold"). Missing infantry
 // are spawned in for manpower, missing armored slots consume one armor-pool point each.
 MISSION_CORE_fnc_serverGroupTryRefill = {
@@ -825,6 +844,7 @@ MISSION_CORE_fnc_assaultServerReleaseStaged = {
         if (isNull _grp || { count units _grp == 0 }) then { continue; };
         if (count _onlyTargets > 0 && { !(_tgtName in _onlyTargets) }) then { _keep pushBack _x; continue; };
         _grp setVariable ["MISSION_CORE_ORDER", "attack"];
+        [_grp] call MISSION_CORE_fnc_rearmGroupVehicles;
         private _cmdWps = _grp getVariable ["MISSION_CORE_RECRUIT_LAST_WPS", []];
         private _applyWps = if (count _cmdWps > 0) then { _cmdWps } else { _wps };
         diag_log format ["[MISSION_CORE] releaseFromStaging %.1: drafted %2 / RECRUIT_LAST_WPS %3 -> applying %4 wps (%5)", _grpId, count _wps, count _cmdWps, count _applyWps, if (count _cmdWps > 0) then { "commander-drawn" } else { "staging draft" }];

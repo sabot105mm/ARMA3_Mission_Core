@@ -206,7 +206,7 @@ MISSION_CORE_SPAWNED_GROUPS pushBack _g;
                     // delivered the squad on top of the players instead of onto the approach.
                     //
                     // Side effect worth knowing: on arrival these squads now run footArrival +
-                    // footSquadPostAssault, so they patrol and take part in quadrant engagement rather
+                    // fn_assignFootTask, so they patrol and take part in quadrant engagement rather
                     // than sitting on the marker. That is the intended consequence of sharing one path.
                     [_grp, _locPos, _mSize] call MISSION_CORE_fnc_sendCounterAttack;
                     _supplyGiven = _supplyGiven + 1;

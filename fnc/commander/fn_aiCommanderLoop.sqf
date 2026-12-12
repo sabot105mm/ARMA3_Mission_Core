@@ -340,6 +340,11 @@ MISSION_CORE_fnc_aiCommanderLoop = {
                         if (_canCounter && { random 1 < (_cgImp * 0.15) } && { [_x, _markerName, _locPos] call MISSION_CORE_fnc_canSnatchGroup }) then {
                             diag_log format ["AI COMMANDER: counter-attack %1", groupId _x];
                             [_x, _targetPos] call MISSION_CORE_fnc_sendCounterAttack;
+                            // Claim the commitment: the squad is off the board for the shared
+                            // retaskTimeoutMinutes, so the next tick's pickers cannot grab it again
+                            // while it is still marching to this fight. Kind "defend" only locks -
+                            // sendCounterAttack owns the actual route.
+                            [_x, "defend", _markerName] call MISSION_CORE_fnc_claimTask;
                         };
                     } forEach _counterGroups;
 
@@ -355,6 +360,7 @@ MISSION_CORE_fnc_aiCommanderLoop = {
                         if (_canCounter && { random 1 < 0.6 } && { [_x, _markerName, _locPos] call MISSION_CORE_fnc_canSnatchGroup }) then {
                             diag_log format ["AI COMMANDER: vehicle assault %1", groupId _x];
                             [_x, _targetPos] call MISSION_CORE_fnc_sendCounterAttack;
+                            [_x, "defend", _markerName] call MISSION_CORE_fnc_claimTask;
                         };
                     } forEach _vehGroups;
                 };
@@ -372,6 +378,7 @@ MISSION_CORE_fnc_aiCommanderLoop = {
                         if (random 1 < 0.4 && { [_x, _markerName, _locPos] call MISSION_CORE_fnc_canSnatchGroup }) then {
                             diag_log format ["AI COMMANDER: far reinforce %1", groupId _x];
                             [_x, _locPos, "FULL"] call MISSION_CORE_fnc_sendReinforce;
+                            [_x, "defend", _markerName] call MISSION_CORE_fnc_claimTask;
                         };
                     } forEach _farReinforce;
                 };

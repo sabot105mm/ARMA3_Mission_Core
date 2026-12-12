@@ -30,6 +30,67 @@ if (isNil "MISSION_CORE_ASSAULT_CONTEST") then { MISSION_CORE_ASSAULT_CONTEST = 
 if (isNil "MISSION_CORE_ASSAULT_CONTEST_AT") then { MISSION_CORE_ASSAULT_CONTEST_AT = -1e10; };
 if (isNil "MISSION_CORE_ASSAULT_CONTEST_GROUPS") then { MISSION_CORE_ASSAULT_CONTEST_GROUPS = createHashMap; };
 
+// TEMP-FLIP VERDICT GATE. Once a contested marker has temp-flipped (third slot of its
+// MISSION_CORE_CONTESTED value) the flag LATCHES: a later live hold does NOT clear it back to
+// false unless the marker's REAL owner side wins the in-marker headcount by the flip-back margin.
+// The rule is simply "the side with the most men physically inside the marker ellipse holds the
+// temp flip": the flag returns to the owner (`false`) only when the owner's living men inside
+// reach (1 + reinfTempFlipFlipBackMargin) x the attackers' living men inside the SAME ellipse -
+// i.e. the owner must beat the attackers by 5%, which stops the flag teetering on a near-tie and
+// flipping the marker between sides in the recruit menu. Reads the same three attacker registries
+// the 1Hz presence pass builds (AI assault force + recruited groups + MP relay), counting only
+// living men physically inside the marker ellipse, and compares against living owner-side men in
+// the SAME ellipse. Throttled to ~1s per marker through MISSION_CORE_TEMPFLIP_UNLATCH_AT so a
+// latched marker does not run nearEntities on every per-tick call to fn_isMarkerContested.
+if (isNil "MISSION_CORE_TEMPFLIP_UNLATCH_AT") then { MISSION_CORE_TEMPFLIP_UNLATCH_AT = createHashMap; };
+MISSION_CORE_fnc_contestedRedforOutnumbers = {
+    params ["_markerName", "_owner"];
+    if (_markerName == "") exitWith { false };
+    private _now = time;
+    // THROTTLE: one evaluation per second per marker; return the cached verdict in between.
+    private _cached = MISSION_CORE_TEMPFLIP_UNLATCH_AT getOrDefault [_markerName, []];
+    if ((count _cached) == 2 && { _now - (_cached select 0) < 1 }) exitWith { _cached select 1 };
+    private _shape = [_markerName] call MISSION_CORE_fnc_getMarkerShape;
+    private _locPos = _shape select 0;
+    private _sa = _shape select 1;
+    private _sb = _shape select 2;
+    private _sd = _shape select 3;
+    private _inside = {
+        params ["_p"];
+        private _dx = (_p select 0) - (_locPos select 0);
+        private _dy = (_p select 1) - (_locPos select 1);
+        private _rx = _dx * cos _sd - _dy * sin _sd;
+        private _ry = _dx * sin _sd + _dy * cos _sd;
+        ((_rx*_rx)/(_sa*_sa)) + ((_ry*_ry)/(_sb*_sb)) <= 1
+    };
+    // REDFOR = living OWNER-side men inside the contested marker ellipse.
+    private _redforMen = { alive _x && { side _x == _owner } && { [getPos _x] call _inside } } count (_locPos nearEntities ["Man", (_sa max _sb) + 50]);
+    // ATTACKERS = living men of every group still registered against THIS marker, inside the ellipse.
+    private _regs = [];
+    if (!isNil "MISSION_CORE_ASSAULT_CONTEST_GROUPS") then { _regs pushBack MISSION_CORE_ASSAULT_CONTEST_GROUPS; };
+    if (!isNil "MISSION_CORE_ATTACK_GROUPS") then { _regs pushBack MISSION_CORE_ATTACK_GROUPS; };
+    if (!isNil "MISSION_CORE_ATTACK_GROUPS_RELAY") then { _regs pushBack MISSION_CORE_ATTACK_GROUPS_RELAY; };
+    private _attackerMen = 0;
+    {
+        private _reg = _x;
+        {
+            private _d = _y;
+            if (!(_d isEqualType [])) then { continue; };
+            if ((count _d) < 2) then { continue; };
+            if ((_d select 1) != _markerName) then { continue; };
+            private _g = _d select 0;
+            if (isNull _g) then { continue; };
+            _attackerMen = _attackerMen + ({ alive _x && { [getPos _x] call _inside } } count (units _g));
+        } forEach _reg;
+    } forEach _regs;
+    private _margin = ["reinfTempFlipFlipBackMargin", 0.05] call MISSION_CORE_fnc_tune;
+    // No attackers left -> the fight is over -> un-latch. Otherwise the marker's real owner must
+    // beat the attackers inside the ellipse by the margin to flip the display back to their side.
+    private _verdict = (_attackerMen == 0) || { _redforMen >= ((1 + _margin) * _attackerMen) };
+    MISSION_CORE_TEMPFLIP_UNLATCH_AT set [_markerName, [_now, _verdict]];
+    _verdict
+};
+
 // ---- DIAGNOSTIC (writes a bookkeeping map + diag_log lines; never reads or writes contest state) ----
 // MISSION_CORE_DEBUG_CONTEST is the master switch - set it false to silence all of this with no edit.
 // MISSION_CORE_DEBUG_CONTEST_WHY is the evidence trail: marker -> [entry, ...] where each entry is
@@ -320,11 +381,19 @@ MISSION_CORE_fnc_isMarkerContested = {
         // a marker ENTERING the map and a marker LEAVING it. Those are rare; the per-call refresh
         // in between is server-local bookkeeping and must stay off the wire.
         private _wasNew = !(_markerName in _CONTESTED);
-        // A live hold means the marker is NOT temp-flipped - something is really holding it right
-        // now. Preserve the third slot as false and re-publish if the flag is changing back.
+        // A live hold normally means the marker is NOT temp-flipped - something is really holding it
+        // right now. But once temp-flipped the flag LATCHES: a live hold only clears it back to
+        // false when the marker's real owner wins the in-marker headcount by the flip-back margin,
+        // per the MISSION_CORE_fnc_contestedRedforOutnumbers gate. Otherwise the previous true is
+        // preserved, so the recruit menu cannot flip the marker side every tick. Re-publish on change.
         private _wasTemp = (count _prev > 2) && { _prev select 2 };
-        _CONTESTED set [_markerName, [time, _prev select 1, false]];
-        if (_wasNew || _wasTemp) then { publicVariable "MISSION_CORE_CONTESTED"; };
+        private _tempNow = _wasTemp;
+        if (_wasTemp && { [_markerName, _owner] call MISSION_CORE_fnc_contestedRedforOutnumbers }) then { _tempNow = false; };
+        _CONTESTED set [_markerName, [time, _prev select 1, _tempNow]];
+        if (_wasNew || { _wasTemp != _tempNow }) then { publicVariable "MISSION_CORE_CONTESTED"; };
+        if (_wasTemp && { !_tempNow }) then {
+            diag_log format ["CONTEST: %1 temp-flip UNLATCHED by live hold - owner now outnumbers the assault groups by the flip-back margin", _markerName];
+        };
         true
     };
     // DIAGNOSTIC: _sides/_asTarget are hoisted to function scope (they used to be private to the

@@ -199,8 +199,15 @@ MISSION_CORE_fnc_boatApproach = {
     };
     [_group, _cross, _side] call MISSION_CORE_fnc_boatDismount;
     if (count units _group == 0) exitWith {};
-    // From the shore crossing the squad is a normal foot squad: approach, then quadrant
-    // engagement - identical to the "within 700m" branch even though it just crossed a strait.
-    [_group, _targetPos, _side] call MISSION_CORE_fnc_footArrival;
-    [_group, _targetPos, _side] spawn MISSION_CORE_fnc_footSquadPostAssault;
+    // From the shore crossing the squad is a normal foot squad: hand it its arrival task through
+    // the ONE task decision (fn_assignFootTask); if the drop target is not on a known marker there
+    // is nothing to task against, so fall back to the plain aware patrol.
+    private _mkrName = "";
+    if (!isNil "MISSION_CORE_CACHED_POSITIONS") then {
+        private _mi = MISSION_CORE_CACHED_POSITIONS findIf { ((_x select 1) distance2D _targetPos) < 60 };
+        if (_mi >= 0) then { _mkrName = (MISSION_CORE_CACHED_POSITIONS select _mi) select 0; };
+    };
+    if (_mkrName == "" || { !([_group, _mkrName] call MISSION_CORE_fnc_assignFootTask) }) then {
+        [_group, _targetPos, _side] call MISSION_CORE_fnc_footArrival;
+    };
 };

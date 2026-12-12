@@ -26,26 +26,13 @@ MISSION_CORE_fnc_retreatGarrison = {
     private _ally = if (_allyIdx >= 0) then { (MISSION_CORE_CACHED_POSITIONS select _allyIdx) select 0 } else { "" };
     {
         if (!isNull _x && { (_x getVariable ["MISSION_CORE_ORIGIN_MARKER", ""]) == _locName } && { { alive _x } count units _x > 0 }) then {
-            _x setCombatMode "GREEN";  // hold fire (return fire only) while withdrawing
-            _x setBehaviour "AWARE";   // stay in formation (CARELESS breaks ranks and lies down)
-            _x setFormation "WEDGE";   // stay in formation
-            _x setSpeedMode "FULL";    // run
-            { _x setUnitPos "UP"; } forEach units _x;  // stand up
             // Never send the retreat toward the map origin [0,0,0] or into the sea.
             private _dest = [_allyPos, _locPos] call MISSION_CORE_fnc_safeWaypointPos;
             // ORDER "retreat" plus the destination and the distance-scaled deadline the despawn
             // sweeper reads, set together in the one place that defines a retreat. The survivors'
             // manpower and tanks are credited to _ally when they get there.
             [_x, _dest, _ally] call MISSION_CORE_fnc_beginRetreat;
-            [_x] call MISSION_CORE_fnc_clearGroupWaypoints;
-            private _wp = _x addWaypoint [_dest, 100];
-            _wp setWaypointType "MOVE";
-            _wp setWaypointSpeed "FULL";
-            _wp setWaypointBehaviour "AWARE";
-            // Despawn when the squad reaches the closest friendly marker - transport_retreatArrive.sqf
-            // fires on the MOVE waypoint's completion, no 5s polling loop.
-            _wp setWaypointScript "fnc\commander\transport_retreatArrive.sqf";
-            _x setCurrentWaypoint _wp;
+            [_x, _dest] call MISSION_CORE_fnc_retreatMoveGroup;
         };
     } forEach MISSION_CORE_SPAWNED_GROUPS;
     diag_log format ["DYNAMIC RETREAT: %1 garrison retreating to %2", _locName, _ally];

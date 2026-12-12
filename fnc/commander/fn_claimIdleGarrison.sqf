@@ -23,12 +23,14 @@ MISSION_CORE_fnc_claimIdleGarrison = {
         { count units _x > 0 } &&
         { _x getVariable [_sideVar, false] } &&
         { (_x getVariable ["MISSION_CORE_ORIGIN_MARKER", ""]) == _markerName } &&
-        { (_x getVariable ["MISSION_CORE_ORDER", ""]) in ["", "patrol", "defend", "engage"] } &&
-        { !(_x getVariable ["MISSION_CORE_AA_DEFENSE", false]) } &&
-        { !(_x getVariable ["MISSION_CORE_AA_TANK", false]) } &&
-        { !(_x getVariable ["MISSION_CORE_STATIC_GUARD", false]) } &&
+        // AVAILABILITY comes from the one task authority: idle / patrolling / defending only, and
+        // never a squad sitting on a live retask lock or a reserved quadrant slot. The checks
+        // below only add what the authority deliberately does not test (foot-only for this pool).
+        { [_x] call MISSION_CORE_fnc_groupFree } &&
         { ({ vehicle _x == _x } count units _x) == count units _x }
     };
     if (count _cands == 0) exitWith { grpNull };
-    selectRandom _cands
+    // Nearest eligible squad to the marker, not a random one - the closest garrison should take
+    // the job so the nearest players get answered first.
+    [_cands, getMarkerPos _markerName] call MISSION_CORE_fnc_pickClosestFree
 };

@@ -3,7 +3,7 @@
 // waypoints and arrival fallbacks can fire while the truck is still rolling, and ejecting men
 // from a moving vehicle throws them out at speed and kills them on landing. This is the ONE
 // canonical stop routine shared by every dismount path - transport_unload.sqf,
-// transport_assaultUnload.sqf, the fn_recruit.sqf drop fallback and the fn_playerHunt.sqf
+// transport_assaultUnload.sqf, the fn_recruit.sqf drop fallback and the fn_huntEngage.sqf
 // disembark all call this instead of duplicating the stop-and-wait loop. New waypoints assigned
 // after the drop cancel the doStop so the transport can drive on.
 // _this = [_veh]

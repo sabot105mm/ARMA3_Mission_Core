@@ -185,8 +185,15 @@ MISSION_CORE_fnc_neighborCounterAttack = {
     } forEach _rows;
 
     if (_pool <= 10) exitWith {
-        diag_log format ["DYNAMIC REINF POOL: %1 pool too small (pool=%2 <= 10, sent=%3/%4) - giving up support", _locName, _pool, _sentTotal, _cap];
-        [_locName, _locPos, _side, _importance] call MISSION_CORE_fnc_captureMarkerForPlayers;
+        // GIVING UP SUPPORT IS NOT CAPTURING. The pool ran dry, which only says this marker's
+        // neighbors can no longer send men - it says nothing about who holds the ground. This used
+        // to call captureMarkerForPlayers here, which flipped ownership to the players purely on
+        // "no budget left", had fn_occupationMonitor's guard see the reinforcing units still inside
+        // and flip it straight back, and repeated every sweep as "occupied by WEST". Ownership is
+        // decided in ONE place now - the headcount test in fn_occupationMonitor - so this branch
+        // only stops the dispatch. No latch is set either: the next sweep re-asks and may still
+        // find crumbs worth sending.
+        diag_log format ["DYNAMIC REINF POOL: %1 pool too small (pool=%2 <= 10, sent=%3/%4) - giving up support (no ownership change)", _locName, _pool, _sentTotal, _cap];
     };
 
     // ---- AMMO: already applied PER PROVIDER, in fn_reinforceBudget ----

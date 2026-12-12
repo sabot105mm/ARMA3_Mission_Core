@@ -82,71 +82,10 @@ MISSION_CORE_fnc_armorCommanderLoop = {
                 _homePos = [_homePos, getPos leader _grp] call MISSION_CORE_fnc_safeWaypointPos;
                 private _cooldown = _grp getVariable ["MISSION_CORE_ARMOR_COOLDOWN", 0];
 
-                // MECH IMMOBILE DISMOUNT: a mech APC that can no longer move stays behind and must not
-                // trap its infantry. The riders split out into their OWN group (so the foot leader
-                // takes over and they keep fighting on foot), while the APC + crew hold in place.
-                // Runs once per vehicle - a variable flag stops re-ejection after the tractor settles.
+                // MECH IMMOBILE DISMOUNT (action lives in fn_armorEngage): split the riders out of
+                // a dead APC so the foot leader keeps fighting while the hull + crew hold behind.
                 if ((_grp getVariable ["MISSION_CORE_ARMOR_SLOT", ""]) == "mech") then {
-                    private _apc = objNull;
-                    {
-                        private _v = vehicle _x;
-                        if (_v != _x && { (_v isKindOf "APC" || _v isKindOf "Wheeled_APC" || _v isKindOf "Tracked_APC") && { (_v getVariable ["MISSION_CORE_MECH_IMMOBILE_DISMOUNTED", false]) == false } }) exitWith { _apc = _v; };
-                    } forEach units _grp;
-                    if (!isNull _apc) then {
-                        // Riders = cargo infantry (in the APC but not driving/gunning/commanding).
-                        private _crewSet = [driver _apc, gunner _apc, commander _apc] select { !isNull _x };
-                        private _riders = units _grp select {
-                            if (vehicle _x != _apc || { !alive _x }) exitWith { false };
-                            private _u = _x;
-                            _crewSet findIf { _x == _u } < 0
-                        };
-                        if (count _riders > 0 && { !canMove _apc }) then {
-                            _apc setVariable ["MISSION_CORE_MECH_IMMOBILE_DISMOUNTED", true];
-                            // ORDERED dismount, not an abandonment: this loop is deliberately KEEPING
-                            // the crew aboard a hull it cannot move (the permanent rule above), so
-                            // the get-out handler must not read the split as "crew left, resolve the
-                            // vehicle" and relocate/reboard or write the APC off underneath it.
-                            _apc setVariable ["MISSION_CORE_GETOUT_SUPPRESS", true];
-                            private _side = side _grp;
-                            private _newGrp = createGroup _side;
-                            _riders joinSilent _newGrp;
-                            {
-                                private _v = _grp getVariable [_x, nil];
-                                if (!isNil "_v") then { _newGrp setVariable [_x, _v]; };
-                            } forEach ["MISSION_CORE_BLUFOR", "MISSION_CORE_REDFOR", "MISSION_CORE_ORIGIN_MARKER", "MISSION_CORE_MARKER_CENTER", "MISSION_CORE_IMPORTANCE", "MISSION_CORE_ORDER", "MISSION_CORE_ATTACK_TARGET"];
-                            // Foot leader owns the new squad - clear persistent vars that would make the
-                            // armor loop re-claim it as a riding APC group.
-                            _newGrp setVariable ["MISSION_CORE_ARMOR_SLOT", ""];
-                            _newGrp setVariable ["MISSION_CORE_IDLE", false];
-                            _newGrp setVariable ["MISSION_CORE_PATROLLING", false];
-                            leader _newGrp setVariable ["MISSION_CORE_PATROLLING", false];
-                            _newGrp setBehaviour "AWARE";
-                            _newGrp setCombatMode "RED";
-                            _newGrp setSpeedMode "FULL";
-                            if (isNil "MISSION_CORE_SPAWNED_GROUPS") then { MISSION_CORE_SPAWNED_GROUPS = []; };
-                            MISSION_CORE_SPAWNED_GROUPS pushBack _newGrp;
-                            // Continue the march: SAD the same target the APC was driving toward, so the
-                            // dismounted squad still rolls onto the objective on foot.
-                            private _driveTarget = _grp getVariable ["MISSION_CORE_ATTACK_TARGET", [0, 0, 0]];
-                            if (count _driveTarget < 2) then {
-                                private _cw = currentWaypoint _grp;
-                                if (_cw >= 0) then { _driveTarget = waypointPosition [_grp, _cw]; };
-                            };
-                            [_newGrp] call MISSION_CORE_fnc_clearGroupWaypoints;
-                            if (count _driveTarget >= 2) then {
-                                private _wp = _newGrp addWaypoint [_driveTarget, 60];
-                                _wp setWaypointType "SAD";
-                                _wp setWaypointSpeed "FULL";
-                                _wp setWaypointBehaviour "AWARE";
-                                _newGrp setCurrentWaypoint _wp;
-                            };
-                            // The APC group now sits without riders - clear its march orders so it holds
-                            // behind instead of trying to drive a broken hull against the target.
-                            [_grp] call MISSION_CORE_fnc_clearGroupWaypoints;
-                            _grp setVariable ["MISSION_CORE_ORDER", "defend"];
-                            diag_log format ["AI ARMOR: %1 mech APC immobilised mid-march -> %2 riders dismounted to own foot group", groupId _grp, count _riders];
-                        };
-                    };
+                    [_grp] call MISSION_CORE_fnc_armorMechDismount;
                 };
 
                 // Priority 1 - DEFEND: enemy units near home position
@@ -163,16 +102,7 @@ MISSION_CORE_fnc_armorCommanderLoop = {
                     if (_order in ["attack", "counterattack", "reinforce", "hunt"]) then { continue; };
                     if (_order != "defend") then {
                         diag_log format ["AI ARMOR: %1 %2 defending home", _side, groupId _grp];
-                        _grp setVariable ["MISSION_CORE_ORDER", "defend"];
-                        _grp setVariable ["MISSION_CORE_IDLE", false];
-                        _grp setVariable ["MISSION_CORE_PATROLLING", false];
-                        [_grp] call MISSION_CORE_fnc_clearGroupWaypoints;
-                        private _wp = _grp addWaypoint [getPos _nearest, 50];
-                        _wp setWaypointType "SAD";
-                        _wp setWaypointSpeed "FULL";
-                        _wp setWaypointBehaviour "COMBAT";
-                        _grp setCurrentWaypoint _wp;
-                        _grp setCombatMode "RED";
+                        [_grp, "defend", getPos _nearest] call MISSION_CORE_fnc_armorIssueSAD;
                     };
                     continue;
                 };
@@ -185,43 +115,7 @@ MISSION_CORE_fnc_armorCommanderLoop = {
                     private _order = _grp getVariable ["MISSION_CORE_ORDER", ""];
                     if (!(_grp getVariable ["MISSION_CORE_PATROLLING", false]) && { !(_order in ["attack", "counterattack", "reinforce", "hunt"]) }) then {
                         private _oMkr = _grp getVariable ["MISSION_CORE_ORIGIN_MARKER", ""];
-                        private _pMA = 200;
-                        private _pMB = 200;
-                        private _pDir = 0;
-                        if (_oMkr != "" && { !(isNil "MISSION_CORE_CACHED_POSITIONS") }) then {
-                            private _ploc = MISSION_CORE_CACHED_POSITIONS findIf { (_x select 0) == _oMkr };
-                            if (_ploc >= 0) then {
-                                private _sz = (MISSION_CORE_CACHED_POSITIONS select _ploc) select 8;
-                                if (_sz isEqualType []) then {
-                                    _pMA = (_sz select 0) max 100;
-                                    _pMB = if (count _sz > 1) then { (_sz select 1) max 100 } else { _pMA };
-                                    _pDir = if (count _sz > 2) then { _sz select 2 } else { 0 };
-                                };
-                            };
-                        };
-                        // Ring around the outer edge (0.85 of the half-extents), CYCLE to loop.
-                        [_grp] call MISSION_CORE_fnc_clearGroupWaypoints;
-                        for "_pi" from 0 to 3 do {
-                            private _pang = 45 + (_pi * 90);
-                            private _pox = 0.85 * _pMA * cos _pang;
-                            private _poy = 0.85 * _pMB * sin _pang;
-                            private _prx = _pox * cos _pDir - _poy * sin _pDir;
-                            private _pry = _pox * sin _pDir + _poy * cos _pDir;
-                            private _ppos = [(_homePos select 0) + _prx, (_homePos select 1) + _pry, 0];
-                            private _pwp = _grp addWaypoint [_ppos, 0];
-                            _pwp setWaypointType "MOVE";
-                            _pwp setWaypointSpeed "LIMITED";
-                            _pwp setWaypointBehaviour "SAFE";
-                        };
-                        private _cwp = _grp addWaypoint [_homePos, 0];
-                        _cwp setWaypointType "CYCLE";
-                        _cwp setWaypointSpeed "LIMITED";
-                        _cwp setWaypointBehaviour "SAFE";
-                        _grp setCurrentWaypoint [_grp, 0];
-                        _grp setVariable ["MISSION_CORE_ORDER", "patrol"];
-                        _grp setVariable ["MISSION_CORE_PATROLLING", true];
-                        _grp setVariable ["MISSION_CORE_ARMOR_COOLDOWN", time + 300 + random 300];
-                        diag_log format ["AI ARMOR: %1 %2 patrolling outer edge of %3", _side, groupId _grp, if (_oMkr == "") then { "home" } else { _oMkr }];
+                        [_grp, _homePos, _oMkr, _side] call MISSION_CORE_fnc_armorIssuePatrol;
                     };
                 };
                 // Garrison-deployed armor defends its own marker only - the player decides when
@@ -262,16 +156,7 @@ MISSION_CORE_fnc_armorCommanderLoop = {
                     private _order = _grp getVariable ["MISSION_CORE_ORDER", ""];
                     if (_order != "counterattack" && { _order != "hunt" }) then {
                         diag_log format ["AI ARMOR: %1 %2 counter-attacking to defend friendly loc", _side, groupId _grp];
-                        _grp setVariable ["MISSION_CORE_ORDER", "counterattack"];
-                        _grp setVariable ["MISSION_CORE_IDLE", false];
-                        _grp setVariable ["MISSION_CORE_PATROLLING", false];
-                        [_grp] call MISSION_CORE_fnc_clearGroupWaypoints;
-                        private _wp = _grp addWaypoint [_threatLoc, 50];
-                        _wp setWaypointType "SAD";
-                        _wp setWaypointSpeed "FULL";
-                        _wp setWaypointBehaviour "COMBAT";
-                        _grp setCurrentWaypoint _wp;
-                        _grp setCombatMode "RED";
+                        [_grp, "counterattack", _threatLoc] call MISSION_CORE_fnc_armorIssueSAD;
                     };
                     continue;
                 };
@@ -289,16 +174,7 @@ MISSION_CORE_fnc_armorCommanderLoop = {
                         private _order = _grp getVariable ["MISSION_CORE_ORDER", ""];
                         if (_nD < 2500 && !(_order in ["attack", "counterattack", "reinforce", "hunt"])) then {
                             diag_log format ["AI ARMOR: %1 %2 attacking %3", _side, groupId _grp, _nearestLoc select 0];
-                            _grp setVariable ["MISSION_CORE_ORDER", "attack"];
-                            _grp setVariable ["MISSION_CORE_IDLE", false];
-                            _grp setVariable ["MISSION_CORE_PATROLLING", false];
-                            [_grp] call MISSION_CORE_fnc_clearGroupWaypoints;
-                            private _wp = _grp addWaypoint [(_nearestLoc select 1) select 0, 50];
-                            _wp setWaypointType "SAD";
-                            _wp setWaypointSpeed "FULL";
-                            _wp setWaypointBehaviour "COMBAT";
-                            _grp setCurrentWaypoint _wp;
-                            _grp setCombatMode "RED";
+                            [_grp, "attack", (_nearestLoc select 1) select 0] call MISSION_CORE_fnc_armorIssueSAD;
                             _grp setVariable ["MISSION_CORE_ARMOR_COOLDOWN", time + 300 + random 300];
                         };
                     };

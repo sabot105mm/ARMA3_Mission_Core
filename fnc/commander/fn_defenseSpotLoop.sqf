@@ -30,11 +30,11 @@ MISSION_CORE_fnc_defenseSpotLoop = {
             private _grp = _x;
             if (isNull _grp || { count units _grp == 0 }) then { continue; };
             if (!(_grp getVariable ["MISSION_CORE_REDFOR", false] || _grp getVariable ["MISSION_CORE_BLUFOR", false])) then { continue; };
-            // Only idle/patrol/defend groups - never one-way attackers, AA overwatch, or emplacement crews
-private _order = _grp getVariable ["MISSION_CORE_ORDER", ""];
-    if (!(_order in ["", "defend", "engage"])) then { continue; };
-    if ((_grp getVariable ["MISSION_CORE_HUNT_KEY", ""]) != "") then { continue; };
-    if ([_grp] call MISSION_CORE_fnc_isQuadrantStaged) then { continue; };
+            // AVAILABILITY comes from the one task authority: only a squad that holds no duty and no
+            // live retask lock may be stood up. This replaces the old ORDER whitelist plus the two
+            // separate hunt / quadrant-staged guards that disagreed with the other task-givers
+            // about what "free" means (a quadrant sweep, for instance, used to be standable here).
+            if !([_grp] call MISSION_CORE_fnc_groupFree) then { continue; };
             if (_grp getVariable ["MISSION_CORE_AA_DEFENSE", false]) then { continue; };
             if (_grp getVariable ["MISSION_CORE_AA_TANK", false]) then { continue; };
             private _ldr = leader _grp;
@@ -82,13 +82,10 @@ private _order = _grp getVariable ["MISSION_CORE_ORDER", ""];
                 if (alive _x && { (getPosATL _x) inArea [_home, _ma + _prox, _mb + _prox] } && { side _x getFriend _ldrSide < 0.6 }) exitWith { _threat = true };
             } forEach _snapUnits;
 
-            // PERMANENT RULE: never SAD the marker center. A group the quadrant loop already ordered
-            // to engage a player quadrant, or that was already dispatched to this exact marker
-            // (footArrival / commitToBattle / quadrant tag MISSION_CORE_DISPATCH_MARKER), is owned by
-            // the quadrant/patrol/hunt systems - this loop leaves it alone so it never yanks the
-            // squad back onto the clumped center.
-            if ((_grp getVariable ["MISSION_CORE_DISPATCH_MARKER", ""]) == _oMkr && { _oMkr != "" }) then { continue; };
-            if (_grp getVariable ["MISSION_CORE_ORDER", ""] == "engage" && { !((_grp getVariable ["MISSION_CORE_QUAD_MARKER", ""]) == "") }) then { continue; };
+            // PERMANENT RULE: this loop only raises posture - it never SADs the marker center. The
+            // squads that must not be disturbed are already filtered out above: anything dispatched
+            // to a fight is either on a live retask lock or out on an attack march, and both fail
+            // groupFree. A squad the authority already released is fair game again by definition.
 
             // Already reacting / in cooldown - don't re-yank posture every tick.
             if (time < (MISSION_CORE_SPOT_COOLDOWN getOrDefault [(groupId _grp), -99999])) then { continue; };
@@ -117,20 +114,7 @@ private _order = _grp getVariable ["MISSION_CORE_ORDER", ""];
             // center-clump is gone - quadrant/patrol/hunt own engagement. Keep whatever patrol
             // waypoints exist; if the group is frozen on a CYCLE, nudge it back onto its first MOVE so
             // it actually moves while alert; if it has no waypoints at all, (re)issue an alert patrol.
-            _grp setBehaviour "AWARE";
-            _grp setCombatMode "RED";
-            _grp setVariable ["MISSION_CORE_IDLE", false];
-            private _wps = waypoints _grp;
-            if (count _wps > 0) then {
-                private _curIdx = (currentWaypoint _grp) min (count _wps - 1);
-                if (waypointType (_wps select _curIdx) == "CYCLE") then {
-                    private _nx = _wps select 0;
-                    { if (waypointType _x != "CYCLE") exitWith { _nx = _x; }; } forEach _wps;
-                    _grp setCurrentWaypoint _nx;
-                };
-            } else {
-                [_grp, _home, _mag] call MISSION_CORE_fnc_issuePatrolAware;
-            };
+            [_grp, _home, _mag] call MISSION_CORE_fnc_defenseRaisePosture;
             MISSION_CORE_SPOT_COOLDOWN set [(groupId _grp), time + 30];
             diag_log format ["AI DEFENSE: %1 alert (AWARE/RED) keeping patrol near %2", groupId _grp, _oMkr];
         } forEach MISSION_CORE_SPAWNED_GROUPS;

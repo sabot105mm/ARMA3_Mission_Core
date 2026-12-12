@@ -401,6 +401,17 @@ class MISSION_CORE_TUNE {
     reinfGiveUpActiveWindow = 60;   // fight still "active" if sent reinforcements within this (s)
     reinfGiveUpHangSeconds = 20;    // short hang after inactivity before clearing
     reinfGiveUpConsecutiveTicks = 2; // require this many consecutive ticks to clear
+    // Temp-flip flip-back MARGIN. The side with the most men physically inside the contested marker
+    // ellipse holds the temp flip; the marker's real owner must beat the attackers' in-marker count
+    // by this fraction (ownerMen >= (1 + margin) * attackerMen) to flip the display back to their
+    // side. A small margin stops the flag teetering on a near-tie and flickering in the recruit menu.
+    reinfTempFlipFlipBackMargin = 0.05;
+    // Ownership flip MARGIN (fn_occupationMonitor). The side with the most living men physically
+    // inside the marker ellipse keeps the marker; the challenger must beat the holder's in-marker
+    // count by this fraction (challengerMen >= (1 + margin) * holderMen) for ownership to change.
+    // At 0 a single extra man flips it, which is what made ownership teeter on a near-tie. A living
+    // owner-side PLAYER inside the marker ignores this entirely - players hold by standing there.
+    ownershipFlipMargin = 0.05;
     reinfDecayPauseSeconds = 300; // quiet pause before a dormancy refund starts: a zone never bleeds
     // while a RELEASED assault group is on it, and after the last assault leaves it holds its budget
     // for this long before refunding (any assault returning re-arms the pause). Covers the flicker
@@ -494,17 +505,26 @@ class MISSION_CORE_TUNE {
     stuckVehicleTime = 240;
     stuckVehicleTick = 30;
 
-    // ----- Arrival tasking (fn_assignArrivalDuty / fn_issueSadDuty / fn_localHuntSweep) -----
+    // ----- Arrival tasking (fn_assignFootTask / fn_issueSadDuty / fn_localHuntSweep) -----
     // A committed group is handed its duty when it CROSSES the arrival ring (arrivedRadiusFactor x
     // marker radius) via the arrival waypoint script. Armor always SADs; foot squads either local-
     // hunt (bounded, if a visible target exists) or split SAD / quadrant. Duties expire so a later
     // battle can re-task the squad.
     arrivedRadiusFactor = 1.5;           // arrival ring = this x marker radius (waypoint completion)
-    arrivalDutyMinutes = 10;             // SAD duty holds for this long, then releases
+    arrivalDutyMinutes = 10;             // UNUSED (superseded by retaskTimeoutMinutes below)
     arrivalSadKnows = 0.7;               // knowsAbout needed to SAD the closest visible target
     localHuntMaxPerMarker = 2;           // concurrent local hunts allowed per contested marker
-    localHuntMinutes = 10;               // local hunt runs for this long, then releases
+    localHuntMinutes = 10;               // UNUSED (superseded by retaskTimeoutMinutes below)
     localHuntRadius = 250;               // local hunt sweep radius around the marker
+
+    // ----- Task / retask authority (fn_taskAuthority.sqf) -----
+    // ONE lock for every task the commander gives out: claiming a task stamps task-until now plus
+    // retaskTimeoutMinutes. At expiry the authority asks whether the squad is still in contact -
+    // an enemy inside retaskEnemyNearRadius of the group means it keeps the task and the clock
+    // restarts; otherwise the squad is released and may be re-tasked. arrivalDutyMinutes and
+    // localHuntMinutes above are superseded by this and no longer read.
+    retaskTimeoutMinutes = 10;     // lock applied to every claimed task (hunt, quad, sad, defend)
+    retaskEnemyNearRadius = 100;   // at expiry: an enemy this close => renew the lock instead of freeing
 
     // ----- Drowned armour recovery (fn_vehicleDrowned.sqf) -----
     // How many times a group may drown before the hull is written off. 1 = rescue

@@ -100,7 +100,7 @@ MISSION_CORE_fnc_sendCounterAttack = {
     _group setVariable ["MISSION_CORE_ORDER", _order];
     _group setVariable ["MISSION_CORE_ATTACK_TARGET", _targetPos];
     // MARKER IDENTITY. Resolve the name of the contested marker nearest _targetPos from the shared
-    // cache so the arrival waypoint can carry it to fn_assignArrivalDuty. Empty when the target is
+    // cache so the arrival waypoint can carry it to fn_assignFootTask. Empty when the target is
     // not on a known marker (then the on-foot path falls back to the plain aware patrol).
     private _mkrName = "";
     if (!isNil "MISSION_CORE_CACHED_POSITIONS") then {
@@ -202,7 +202,7 @@ MISSION_CORE_fnc_sendCounterAttack = {
         _grp setCurrentWaypoint _wpFirst;
         _grp setCombatMode _fireMode;
         // Attach the arrival tasking to the ADVANCE waypoint when a marker identity was supplied:
-        // crossing the ring fires fn_arrivalTasking -> fn_assignArrivalDuty.
+        // crossing the ring fires fn_arrivalTasking -> fn_assignFootTask.
         if (_arrivalMarker != "") then {
             [_grp, _wpFirst, _arrivalMarker] call MISSION_CORE_fnc_markArrivalWaypoint;
         };
@@ -235,16 +235,15 @@ MISSION_CORE_fnc_sendCounterAttack = {
     };
 
     // On-foot arrival: advance to the marker edge. Crossing the 1.5x arrival ring fires the arrival
-    // waypoint script, which hands the squad its arrival duty (local hunt / SAD / quadrant). When the
-    // target is not on a known marker there is nothing to task against, so fall back to the plain
-    // aware patrol. The post-assault monitor still runs for the no-battle case.
+    // waypoint script, which hands the squad its arrival task through fn_assignFootTask (defend /
+    // local hunt / SAD / quadrant). When the target is not on a known marker there is nothing to
+    // task against, so fall back to the plain aware patrol.
     private _sendFootArrival = {
         if (_mkrName != "") then {
             [_group, _dismountPos, "MOVE", _advSpeed, _combatMode, 10, _mkrName] call _addAssaultWps;
         } else {
             [_group, _targetPos, _side] call MISSION_CORE_fnc_footArrival;
         };
-        [_group, _targetPos, _side] spawn MISSION_CORE_fnc_footSquadPostAssault;
     };
 
     private _veh = vehicle _ldr;

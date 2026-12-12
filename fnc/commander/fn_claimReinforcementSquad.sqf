@@ -40,7 +40,7 @@
 // object). So a group that physically cannot walk is a candidate, MISSION_CORE_fnc_sendCounterAttack
 // hands it waypoints it cannot execute, returns true, and this file would log a march that never
 // happens. Checked by MISSION_CORE_STATIC_DEFENSE plus the umbrella MISSION_CORE_DEFENSE_GROUP, which
-// is what fn_aiAssaultLoop.sqf:259 and fn_commitToBattle.sqf:35 already treat as untouchable.
+// is what fn_aiAssaultLoop and the defend-candidate filter (groupFree) already treat as untouchable.
 //
 // usage - MISSION_CORE_fnc_claimReinforcementSquad:
 //   _sideVar     the side's group flag, e.g. "MISSION_CORE_REDFOR"
@@ -61,6 +61,11 @@ MISSION_CORE_fnc_claimReinforcementSquad = {
         // RULE 1 + 2, both required. See the header.
         { (_x getVariable ["MISSION_CORE_ORDER", ""]) == "" } &&
         { (_x getVariable ["MISSION_CORE_IDLE", true]) } &&
+        // TASK AUTHORITY: a squad already holding a retask lock, reserved for a quadrant release or
+        // otherwise spoken for is not a candidate - same single busy-test every other task-giver
+        // uses. It only ADDS refusals on top of the ORDER/IDLE rules above, so it cannot hand this
+        // function a squad the header's rule 1/2 were written to exclude.
+        { [_x] call MISSION_CORE_fnc_groupFree } &&
         { !(_x getVariable ["MISSION_CORE_STATIC_DEFENSE", false]) } &&
         { !(_x getVariable ["MISSION_CORE_DEFENSE_GROUP", false]) } &&
         { !(_x getVariable ["MISSION_CORE_AA_DEFENSE", false]) } &&
@@ -70,7 +75,9 @@ MISSION_CORE_fnc_claimReinforcementSquad = {
     };
     if (count _cands == 0) exitWith { grpNull };
 
-    private _grp = selectRandom _cands;
+    // Nearest available squad to the contested marker marches, so the closest garrison answers first.
+    private _grp = [_cands, _targetPos] call MISSION_CORE_fnc_pickClosestFree;
+    if (isNull _grp) exitWith { grpNull };
 
     // MISSION_CORE_fnc_sendCounterAttack REFUSES some groups by design - a BLUFOR garrison that must
     // hold its marker, a light-infrastructure origin that never leaves its outpost. A refusal is NOT
@@ -80,6 +87,12 @@ MISSION_CORE_fnc_claimReinforcementSquad = {
         diag_log format ["DYNAMIC REINF: %1 idle squad %2 refused the march (garrison / light-infra rule) - conjuring instead", _provName, groupId _grp];
         grpNull
     };
+
+    // Lock the commitment for retaskTimeoutMinutes so the next sweep cannot pick the same squad off
+    // the road. The march target has no marker name here, so it is resolved by nearest marker.
+    private _tgtRow = [_targetPos] call MISSION_CORE_fnc_getLocByPos;
+    private _tgtMkr = if (count _tgtRow > 0) then { _tgtRow select 0 } else { "" };
+    if (_tgtMkr != "") then { [_grp, "defend", _tgtMkr] call MISSION_CORE_fnc_claimTask; };
 
     diag_log format ["DYNAMIC REINF: %1 re-tasked idle squad %2 to contested %3 (re-tasked, not spawned - no manpower cost)", _provName, groupId _grp, _targetPos];
     _grp

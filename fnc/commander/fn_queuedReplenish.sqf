@@ -85,13 +85,7 @@ MISSION_CORE_fnc_queuedReplenish = {
             [_grp, _cTarget select 1, _cTarget select 2] call MISSION_CORE_fnc_sendCounterAttack;
             diag_log format ["DYNAMIC QUEUE: released queued replenish %1 +%2 men -> contested %3", _locName, _template select 2, _cTarget select 0];
         } else {
-            [_grp] call MISSION_CORE_fnc_clearGroupWaypoints;
-            private _wp = _grp addWaypoint [_locPos, 60];
-            _wp setWaypointType "SAD";
-            _wp setWaypointSpeed "NORMAL";
-            _wp setWaypointBehaviour "COMBAT";
-            _grp setCurrentWaypoint _wp;
-            _grp setCombatMode "RED";
+            [_grp, _locPos, 60] call MISSION_CORE_fnc_reinforceSADMove;
             diag_log format ["DYNAMIC QUEUE: released queued replenish %1 +%2 men", _locName, _template select 2];
         };
     };

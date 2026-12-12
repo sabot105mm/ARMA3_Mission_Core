@@ -1,8 +1,10 @@
 // Put a committed group on SAD duty for a contested marker. It seeks-and-destroys the closest enemy
 // its leader can ACTUALLY see right now (_tgt from fn_nearestVisibleTarget); with nothing visible it
-// anchors on the marker centre so it still presses the objective. Stamps ORDER "sad" and arms a
-// one-shot expiry (arrivalDutyMinutes) that releases the order so a later battle can re-task the
-// squad cleanly.
+// anchors on the marker centre so it still presses the objective. This is the ACTION only: the task
+// authority (fn_assignFootTask) has ALREADY claimed the duty and owns the expiry - after
+// retaskTimeoutMinutes it renews the lock while the squad is in contact and releases it (back to
+// patrol) once nobody is close. There is no per-duty monitor any more - fn_taskAuthorityLoop is the
+// single releaser.
 MISSION_CORE_fnc_issueSadDuty = {
     params ["_grp", "_markerName", "_pos", ["_tgt", objNull]];
     if (isNull _grp || { _markerName == "" }) exitWith {};
@@ -14,8 +16,7 @@ MISSION_CORE_fnc_issueSadDuty = {
     _grp setVariable ["MISSION_CORE_ATTACK_TARGET", _anchor];
     _grp setVariable ["MISSION_CORE_IDLE", false];
     _grp setVariable ["MISSION_CORE_PATROLLING", false];
-    private _token = time;
-    _grp setVariable ["MISSION_CORE_SAD_TOKEN", _token];
+    // The task authority has ALREADY claimed this SAD duty before calling us; this is the action.
     [_grp] call MISSION_CORE_fnc_clearGroupWaypoints;
     private _wp = _grp addWaypoint [_anchor, 50];
     _wp setWaypointType "SAD";
@@ -24,16 +25,5 @@ MISSION_CORE_fnc_issueSadDuty = {
     _grp setCurrentWaypoint _wp;
     _grp setBehaviour "COMBAT";
     _grp setCombatMode "RED";
-    // One-shot expiry. token-guarded so a newer SAD duty on the same group is never cleared by an
-    // older monitor. On expiry the order is released so the commander may re-task for a new fight.
-    [_grp, _markerName, _token] spawn {
-        params ["_g", "_m", "_tok"];
-        sleep (((["arrivalDutyMinutes", 10] call MISSION_CORE_fnc_tune) * 60) max 30);
-        if (isNull _g) exitWith {};
-        if ((_g getVariable ["MISSION_CORE_SAD_TOKEN", -1]) != _tok) exitWith {};
-        _g setVariable ["MISSION_CORE_ORDER", ""];
-        _g setVariable ["MISSION_CORE_DISPATCH_MARKER", ""];
-        _g setVariable ["MISSION_CORE_ARRIVAL_DONE", false];
-    };
     diag_log format ["AI COMMANDER: %1 on SAD duty for %2 (anchor %3, seeing %4)", groupId _grp, _markerName, _anchor, if (isNull _tgt) then { "nothing" } else { typeOf _tgt }];
 };

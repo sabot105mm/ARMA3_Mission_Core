@@ -131,13 +131,7 @@ MISSION_CORE_fnc_replenishMarker = {
             [_grp, _cTarget select 1, _cTarget select 2] call MISSION_CORE_fnc_sendCounterAttack;
             diag_log format ["DYNAMIC REPLENISH: %1 +%2 men (%3) -> contested %4 (%5m from group)", _locName, _unitCount, _template select 0, _cTarget select 0, round (_spawnPos distance (_cTarget select 1))];
         } else {
-            [_grp] call MISSION_CORE_fnc_clearGroupWaypoints;
-            private _wp = _grp addWaypoint [_locPos, 60];
-            _wp setWaypointType "SAD";
-            _wp setWaypointSpeed "NORMAL";
-            _wp setWaypointBehaviour "COMBAT";
-            _grp setCurrentWaypoint _wp;
-            _grp setCombatMode "RED";
+            [_grp, _locPos, 60] call MISSION_CORE_fnc_reinforceSADMove;
             diag_log format ["DYNAMIC REPLENISH: %1 +%2 men (%3) from %4m edge -> center", _locName, _unitCount, _template select 0, round _edgeRadius];
         };
         };

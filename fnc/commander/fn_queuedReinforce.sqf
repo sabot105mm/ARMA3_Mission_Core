@@ -102,13 +102,7 @@ MISSION_CORE_fnc_queuedReinforce = {
     if (isNull _grp) exitWith { false };
     _grp setVariable ["MISSION_CORE_ORIGIN_MARKER", _providerName];
     _grp setVariable ["MISSION_CORE_MARKER_CENTER", _locPos];
-    [_grp] call MISSION_CORE_fnc_clearGroupWaypoints;
-    private _wp = _grp addWaypoint [_locPos, 100];
-    _wp setWaypointType "SAD";
-    _wp setWaypointSpeed "NORMAL";
-    _wp setWaypointBehaviour "COMBAT";
-    _grp setCurrentWaypoint _wp;
-    _grp setCombatMode "RED";
+    [_grp, _locPos, 100] call MISSION_CORE_fnc_reinforceSADMove;
     if (isNil "MISSION_CORE_SPAWNED_GROUPS") then { MISSION_CORE_SPAWNED_GROUPS = []; };
     MISSION_CORE_SPAWNED_GROUPS pushBack _grp;
     // The squad exists now, so it is paid for now - the reserve gate above tested against this.

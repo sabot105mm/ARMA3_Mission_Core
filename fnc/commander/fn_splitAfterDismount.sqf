@@ -61,6 +61,18 @@ MISSION_CORE_fnc_splitAfterDismount = {
             private _v = _grp getVariable [_x, nil];
             if (!isNil "_v") then { _newGrp setVariable [_x, _v]; };
         } forEach ["MISSION_CORE_BLUFOR", "MISSION_CORE_REDFOR", "MISSION_CORE_ORIGIN_MARKER", "MISSION_CORE_IMPORTANCE", "MISSION_CORE_MARKER_CENTER", "MISSION_CORE_GROUP_TYPE", "MISSION_CORE_SUBCAT"];
+        // If the squad we split off was arriving on a DEFEND task, carry that task across the
+        // split: the foot group is the part that actually reached the marker, so it - not the now
+        // empty truck group - owns the defend lock. fn_assignFootTask then hands it off to a local
+        // duty instead of re-dispatching it to defend the marker it is already standing on.
+        if ((_grp getVariable ["MISSION_CORE_TASK_KIND", ""]) == "defend") then {
+            _newGrp setVariable ["MISSION_CORE_TASK_KEY", _grp getVariable ["MISSION_CORE_TASK_KEY", ""]];
+            _newGrp setVariable ["MISSION_CORE_TASK_KIND", "defend"];
+            _newGrp setVariable ["MISSION_CORE_TASK_MARKER", _grp getVariable ["MISSION_CORE_TASK_MARKER", ""]];
+            _newGrp setVariable ["MISSION_CORE_TASK_UNTIL", _grp getVariable ["MISSION_CORE_TASK_UNTIL", 0]];
+            _newGrp setVariable ["MISSION_CORE_DISPATCH_MARKER", _grp getVariable ["MISSION_CORE_DISPATCH_MARKER", ""]];
+            _newGrp setVariable ["MISSION_CORE_DEFEND_MARKER", _grp getVariable ["MISSION_CORE_DEFEND_MARKER", ""]];
+        };
         _newGrp setVariable ["MISSION_CORE_IDLE", false];
         _newGrp setVariable ["MISSION_CORE_PATROLLING", false];
         leader _newGrp setVariable ["MISSION_CORE_PATROLLING", false];
@@ -84,11 +96,10 @@ MISSION_CORE_fnc_splitAfterDismount = {
             if (_mi >= 0) then { _mkrName = (MISSION_CORE_CACHED_POSITIONS select _mi) select 0; };
         };
         if (_mkrName != "") then {
-            [_newGrp, _mkrName] call MISSION_CORE_fnc_assignArrivalDuty;
+            [_newGrp, _mkrName] call MISSION_CORE_fnc_assignFootTask;
         };
-        // One-shot post-assault re-eval: sweep the last known enemy once the marker is no longer
-        // contested, then return to origin and patrol (no separate system - same transport flow).
-        [_newGrp, _targetPos, _side] spawn MISSION_CORE_fnc_footSquadPostAssault;
+        // No post-assault monitor any more: the task authority's retaskTimeoutMinutes lock is the
+        // single owner of an arrival duty, and releases the squad back to patrol when it expires.
     };
     private _newId = if (!isNull _newGrp) then { groupId _newGrp } else { _oldId };
     // Drive the empty transport back to the truck's SPAWN point and despawn it there, clearing

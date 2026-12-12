@@ -16,6 +16,22 @@ MISSION_CORE_fnc_captureMarkerForPlayers = {
     if (isNil "MISSION_CORE_COMMIT") then { MISSION_CORE_COMMIT = createHashMap; };
     if (isNil "MISSION_CORE_MANPOWER_CUTOFF") then { MISSION_CORE_MANPOWER_CUTOFF = createHashMap; };
 
+    // IDEMPOTENCE GUARD: only a marker the players do NOT already hold can be occupied. Without it
+    // a second caller re-ran the whole capture - re-stamping the 10-minute occupation clock, wiping
+    // the manpower state again and firing another "MARKER OCCUPIED" notification - which is how a
+    // single give-up read as repeated "occupied by WEST" lines. Reads the store, not the _owner
+    // argument, so it also catches a caller passing a stale owner.
+    private _curOwner = "";
+    if (!isNil "MISSION_CORE_CACHED_POSITIONS" && { MISSION_CORE_CACHED_POSITIONS isEqualType [] }) then {
+        private _cIdx = MISSION_CORE_CACHED_POSITIONS findIf { (_x select 0) == _locName };
+        if (_cIdx >= 0 && { count (MISSION_CORE_CACHED_POSITIONS select _cIdx) > 4 }) then {
+            _curOwner = MISSION_CORE_CACHED_POSITIONS select _cIdx select 4;
+        };
+    };
+    if (_curOwner isEqualTo _playerSide) exitWith {
+        diag_log format ["DYNAMIC CAPTURE: %1 already held by %2 - occupancy skipped (no ownership change)", _locName, _playerSide];
+    };
+
     // Ownership flips to the attacker immediately (cached positions + locations + marker color).
     [_locName, _playerSide] call MISSION_CORE_fnc_setMarkerOwner;
 
@@ -40,8 +56,8 @@ MISSION_CORE_fnc_captureMarkerForPlayers = {
     // authoritative record of the capture and the clock the winding-down scale reads (see
     // fn_neighborCounterAttack / fn_requestReinforcement).
     MISSION_CORE_OCCUPATION set [_locName, [_playerSide, _owner, time]];
-    // Wake the occupation monitor (no-op if it is already running).
-    [] spawn MISSION_CORE_fnc_occupationMonitor;
+    // NOTE: the occupation/recapture monitor is started once at mission init and runs continuously,
+    // so no per-capture spawn is needed here any more.
 
     // The occupied marker stops resupplying/spawning from its own supply while it is held.
     MISSION_CORE_MANPOWER set [_locName, []];
@@ -51,23 +67,11 @@ MISSION_CORE_fnc_captureMarkerForPlayers = {
     // The marker keeps its spawn slot even after capture (its reinforcement effort "gave up") -
     // only despawn (player moves away) frees it, so no fresh marker takes its place before then.
 
-    // A capture is the ONE event that legitimately starts a new contest at this marker: ownership
-    // changed hands, so the previous owner's retake (armed just above) gets a fresh budget. This is
-    // deliberate and is not the old bug. Everywhere else the per-contest budget is only ever bled
-    // back gradually by fn_reinforceDecayBudget - it is never hard-reset, which is what let a zone
-    // re-latch with a full 200 the moment it went dormant.
-    if (isNil "MISSION_CORE_REINF_SENT") then { MISSION_CORE_REINF_SENT = createHashMap; };
-    if (isNil "MISSION_CORE_REINF_EXHAUSTED") then { MISSION_CORE_REINF_EXHAUSTED = createHashMap; };
-    private _spentBudget = MISSION_CORE_REINF_SENT getOrDefault [_locName, 0];
-    MISSION_CORE_REINF_SENT deleteAt _locName;
-    MISSION_CORE_REINF_EXHAUSTED deleteAt _locName;
-    // Drop the last-committed reinforcement pool too: it was the OLD owner's pool, and the retake
-    // gets a fresh one from the next sweep. Without this a captured marker would keep a stale
-    // solvent pool and stay temp-flipped in the recruit UI forever.
-    if (!isNil "MISSION_CORE_REINF_POOL") then { MISSION_CORE_REINF_POOL deleteAt _locName; };
-    if (_spentBudget > 0) then {
-        diag_log format ["DYNAMIC CAPTURE: %1 reinforcement budget cleared (%2 men spent) - new owner, new contest", _locName, _spentBudget];
-    };
+    // NOTE: the reinforcement budget/pool/exhaustion latch are deliberately NOT cleared here any
+    // more. Clearing them the instant a marker was OCCUPIED choked the previous owner's retake
+    // before its pool had run out. They are cleared instead only once the capture is REAL (the
+    // 10-minute hold completes) in fn_occupationMonitor, so the retake keeps drawing
+    // reinforcements until its pool is spent.
 
 // Queue surgery on capture.
     //

@@ -1,6 +1,10 @@
 // transport_returnOrigin.sqf
-// Fired by setWaypointScript when a returning foot squad reaches its origin GETOUT waypoint
-// (footSquadPostAssault). Two jobs, all on arrival - no polling loops:
+// LEGACY / UNREFERENCED. This ran off the old fn_footSquadPostAssault return ride, which was
+// removed when arrival duty moved to the task authority. No caller sets MISSION_CORE_RETURN_TRUCK
+// / MISSION_CORE_RETURN_DRV any more, so this script never fires. Kept only as a reference.
+//
+// Fired by setWaypointScript when a returning foot squad reaches its origin GETOUT waypoint.
+// Two jobs, all on arrival - no polling loops:
 //   1. Resume the squad's marker patrol (restartPatrol).
 //   2. Send the return truck's dedicated driver group back to the truck's spawn; the driver's home
 //      MOVE carries transport_truckArrive.sqf, which despawns crew + truck + group on arrival.

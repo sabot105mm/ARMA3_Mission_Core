@@ -21,6 +21,11 @@ call compile preprocessFileLineNumbers "fnc\commander\fn_markerWorth.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_getDefendersAt.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_getBluDefendersAt.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_defendGate.sqf";
+// TASK / RETASK AUTHORITY. The one "may this group be given a task / taken off the task it holds"
+// decision (fn_snatch.sqf's canSnatchGroup, fn_claimIdleGarrison, the arrival tasking and every
+// expiry path below all ask it instead of writing their own busy-test). Compiled before them for
+// readability - SQF resolves `call MISSION_CORE_fnc_x` at RUNTIME, so call order is what matters.
+call compile preprocessFileLineNumbers "fnc\commander\fn_taskAuthority.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_snatch.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_sendReinforce.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_sendCounterAttack.sqf";
@@ -32,7 +37,6 @@ call compile preprocessFileLineNumbers "fnc\commander\fn_buildTruckDriverWps.sqf
 call compile preprocessFileLineNumbers "fnc\commander\fn_buildHuntApproachWps.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_commitToBattle.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_splitAfterDismount.sqf";
-call compile preprocessFileLineNumbers "fnc\commander\fn_footSquadPostAssault.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_despawnOverwatchTanks.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_despawnAATanks.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_spawnAssaultGroup.sqf";
@@ -42,6 +46,9 @@ call compile preprocessFileLineNumbers "fnc\commander\fn_requestReinforcement.sq
 call compile preprocessFileLineNumbers "fnc\commander\fn_markerCapacity.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_countMarkerGarrison.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_countInitialGarrison.sqf";
+// REINFORCE / RETREAT ACTION tier (SAD move / retreat move) compiled before the reinforce,
+// replenish and retreat LOGIC files that call it.
+call compile preprocessFileLineNumbers "fnc\commander\fn_reinforceEngage.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_retreatGarrison.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_countReplenishGroups.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_countFootSquads.sqf";
@@ -81,23 +88,34 @@ call compile preprocessFileLineNumbers "fnc\commander\fn_queuedReinforce.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_queuedArmorReinf.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_occupationMonitor.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_captureMarkerForPlayers.sqf";
-// REDFOR recapture depends on MISSION_CORE_fnc_setMarkerOwner (occupationMonitor above),
-// so it compiles after it.
-call compile preprocessFileLineNumbers "fnc\commander\fn_redforRecapture.sqf";
+// (REDFOR recapture of settled player-held markers is merged into fn_occupationMonitor above -
+// there is no separate recapture loop any more.)
 call compile preprocessFileLineNumbers "fnc\commander\fn_replenishLoop.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_deactivateNeighborMarkers.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_renewDefenses.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_assaultStaging.sqf";
 // BLUFOR staged-squad load-out (own-vehicle cargo fill / far-foot transport); called by serverStageGroup.
 call compile preprocessFileLineNumbers "fnc\commander\fn_bluforStageTransport.sqf";
+// ASSAULT domain, split into tiers: fn_aiAssaultLoop is the LOGIC (marker selection, confidence,
+// staging, wave resolution) and fn_assaultEngage is the ACTION (tank-column spawn/commit, wave
+// spawn + waypoints). Compile the action first.
+call compile preprocessFileLineNumbers "fnc\commander\fn_assaultEngage.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_aiAssaultLoop.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_aiCommanderLoop.sqf";
+// ARMOR domain, split into tiers like the foot/quadrant/hunt domains: fn_armorCommanderLoop is the
+// LOGIC (per-group defend/counter/attack/patrol decision) and fn_armorEngage is the ACTION (SAD
+// issue / patrol ring / mech dismount). Compile the action first so its helpers exist for the loop.
+call compile preprocessFileLineNumbers "fnc\commander\fn_armorEngage.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_armorCommanderLoop.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_strayRecovery.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_attackStuckWatchdog.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_suppressedReaction.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_statusLogger.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_convoyLoop.sqf";
+// TANK domain, split into tiers: fn_tankOrderLoop is the LOGIC (order loop, shipment state
+// machine, slot/path rules, delivery accounting) and fn_tankEngage is the ACTION (abstract column
+// deploy / materialise convoy / bail a crippled tank's crew). Compile the action first.
+call compile preprocessFileLineNumbers "fnc\commander\fn_tankEngage.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_tankOrderLoop.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_patrolWatchdog.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_debugVisuals.sqf";
@@ -116,27 +134,36 @@ call compile preprocessFileLineNumbers "fnc\commander\fn_claimIdleGarrison.sqf";
 //
 // SQF resolves `call MISSION_CORE_fnc_x` at RUNTIME, not at compile time, so this position is for
 // readability rather than correctness - the two reinforcement callers at lines 50 and 53 already
-// reference a function compiled further down this file, exactly as fn_playerHunt already did.
+// reference a function compiled further down this file, exactly as fn_huntRules already did.
 call compile preprocessFileLineNumbers "fnc\commander\fn_claimReinforcementSquad.sqf";
-// Before fn_playerHunt, and AFTER fn_reinforceBudget (line 48): this is the reinforcement-priority
+// Before fn_huntRules, and AFTER fn_reinforceBudget (line 48): this is the reinforcement-priority
 // gate that stops a hunt while its source marker still owes a contested marker men. It calls
 // MISSION_CORE_fnc_providerBudget directly, so it must be compiled after that.
 call compile preprocessFileLineNumbers "fnc\commander\fn_markerHasReinforceNeed.sqf";
-call compile preprocessFileLineNumbers "fnc\commander\fn_playerHunt.sqf";
+// PLAYER-HUNT domain, split into its two tiers like the quadrant domain: fn_huntRules is the
+// LOGIC (director / dispatch / contingent ladder / queue) and fn_huntEngage is the ACTION (sweep /
+// clear-buildings / leader torch). fn_huntEngage must be compiled too - fn_localHuntSweep reuses
+// huntClearBuildings and huntLeaderTorch, and fn_nearestVisibleTarget reuses hasLOS (still in rules).
+call compile preprocessFileLineNumbers "fnc\commander\fn_huntRules.sqf";
+call compile preprocessFileLineNumbers "fnc\commander\fn_huntEngage.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_objectiveDirector.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_playNoteSound.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_longRangeReaction.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_groupMaintenance.sqf";
+// DEFENSE domain: LOGIC (fn_defenseSpotLoop) + ACTION (fn_defenseEngage posture raise).
+call compile preprocessFileLineNumbers "fnc\commander\fn_defenseEngage.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_defenseSpotLoop.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_truckCleanupLoop.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_orderedVehicleCleanup.sqf";
 // ARRIVAL TASKING. A committed group gets an arrival waypoint (fn_markArrivalWaypoint) whose
 // attached script (fnc\commander\fn_arrivalTasking.sqf, loaded by path, never compiled) fires when
-// it crosses the 1.5x marker-radius ring and calls fn_assignArrivalDuty: armor -> SAD, foot -> local
-// hunt / SAD / quadrant. fn_localHuntSweep owns the local-hunt registry (fn_localHuntLive).
+// it crosses the 1.5x marker-radius ring and calls fn_assignFootTask: defend -> local hunt ->
+// arrival-parity SAD / quadrant. The decision lives in fn_taskAuthority; the quadrant RULES live
+// in fn_quadrantRules and only the sweep ACTION lives in fn_quadrantEngage.
+// fn_localHuntSweep owns the local-hunt registry (fn_localHuntLive).
 call compile preprocessFileLineNumbers "fnc\commander\fn_nearestVisibleTarget.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_markArrivalWaypoint.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_issueSadDuty.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_localHuntSweep.sqf";
-call compile preprocessFileLineNumbers "fnc\commander\fn_assignArrivalDuty.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_quadrantEngage.sqf";
+call compile preprocessFileLineNumbers "fnc\commander\fn_quadrantRules.sqf";

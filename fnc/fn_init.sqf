@@ -386,9 +386,12 @@ if (isServer) then {
     [] spawn MISSION_CORE_fnc_houseOccupationInit;
     [] spawn MISSION_CORE_fnc_spawnQueueLoop;
     [] spawn MISSION_CORE_fnc_groupMaintenance;
-    // REDFOR recapture of an unguarded player-held marker (owns its own 8s cadence;
-    // independent of groupMaintenance, which skips an empty spawned-groups field).
-    [] spawn MISSION_CORE_fnc_redforRecaptureLoop;
+    // SINGLE marker-ownership authority: occupation hold + recapture of settled player-held
+    // markers (continuous; started here so it also watches settled markers with no active hold).
+    [] spawn MISSION_CORE_fnc_occupationMonitor;
+    // SINGLE retask authority: renews or releases every claimed task (hunt / quadrant / SAD /
+    // defend) after retaskTimeoutMinutes, and only frees a squad that is not in contact.
+    [] spawn MISSION_CORE_fnc_taskAuthorityLoop;
     [] spawn MISSION_CORE_fnc_defenseSpotLoop;
     [] spawn MISSION_CORE_fnc_truckCleanupLoop;
     [] spawn MISSION_CORE_fnc_orderedVehicleCleanupLoop;
@@ -468,6 +471,9 @@ if (isServer) then {
     // (garrison + assault roles) and folds in the old per-group overwatch loop. Compiled HERE,
     // right after fn_recruitServer, because the controller's fire logic reuses that file's
     // spot/bracket/marker helpers at call time and the register calls land at runtime only.
+    // artillery ACTION tier (fire mission / standoff relocate) compiled before the controller's
+    // LOGIC loop; both resolve at call time, but keep the action file first for readability.
+    call compile preprocessFileLineNumbers "fnc\commander\fn_artyEngage.sqf";
     call compile preprocessFileLineNumbers "fnc\commander\fn_artyController.sqf";
     // 7c. Server-authoritative ATTACK tab (Milestone 1 of the MP conversion): recruit assault
     // groups are now spawned/owned/monitored on the server; clients forward button presses

@@ -1,136 +1,85 @@
 
-// Commit every already-spawned group of the defending side that is within reach of a contested
-// marker - IMMEDIATELY, the moment the battle starts. Standing patrols are never held back as if
-// queued; each one fast-moves to the marker edge and then search-and-destroys the center. This is
-// the same behavior as the HQ alert (all groups converge at once), routed through sendCounterAttack
-// so foot squads ride trucks and vehicle crews keep fighting from their mounts.
+// DEFEND RULES - the LOGIC script for "which marker needs defenders, and may one go now".
+//
+// The task authority (fn_taskAuthority.sqf) owns the act of giving a task. This file owns only the
+// DEFEND RULES. A marker is defended only when it is genuinely alone and genuinely being entered:
+//   1. enemies physically inside its real shape,
+//   2. nobody alive in its garrison (countMarkerGarrison == 0),
+//   3. nobody else already dispatched there (reinforcement / neighbour / garrison),
+//   4. garrison slots still open (GARRISON_BASELINE minus defenders the authority already sent).
+// It then picks the closest FREE group and calls the march EXECUTOR (sendCounterAttack) through
+// fn_dispatchDefend. It draws no waypoint itself.
+//
+// Called once per contested marker per commander tick from fn_aiCommanderLoop. One group is sent
+// per call; later ticks fill the remaining slots. While no group is free the marker simply waits -
+// when a group's retaskTimeoutMinutes lock expires, fn_taskAuthorityLoop hands it straight to the
+// queued defend demand (fn_pickDefendTarget), which is the queue.
 MISSION_CORE_fnc_commitToBattle = {
     params ["_side", "_targetPos", "_targetSize", ["_radius", 4000]];
-    private _sideVar = "";
-    if (_side == WEST) then { _sideVar = "MISSION_CORE_BLUFOR"; } else { _sideVar = "MISSION_CORE_REDFOR"; };
-    private _players = allPlayers select { alive _x };
-    if (count _players == 0) exitWith { 0 };
-    // Contested markers = the side's markers a player is actively attacking. A player can attack
-    // several markers at once. Every eligible group is committed to a contested marker so that
-    // far-out foot patrols board trucks and ride to the fight too - not just groups already
-    // inside the contested area. Markers within 1500m of the group are preferred, and among the
-    // preferred ones the marker closest to a player wins.
-    // TWO SEPARATE QUESTIONS, TWO SEPARATE VARS.
-    // (1) which markers are contested - MISSION_CORE_CONTESTED only, written solely by
-    //     fn_isMarkerContested.
-    private _cNames = if (isNil "MISSION_CORE_CONTESTED") then { [] } else { keys MISSION_CORE_CONTESTED };
-    if (count _cNames == 0) exitWith { 0 };
-    // (2) where those markers are - MISSION_CORE_CACHED_POSITIONS, for the closest-to-a-player pick.
-    private _contested = [];
-    if (!isNil "MISSION_CORE_CACHED_POSITIONS") then {
-        {
-            private _n = _x;
-            private _i = MISSION_CORE_CACHED_POSITIONS findIf { (_x select 0) == _n };
-            if (_i >= 0) then { _contested pushBack (MISSION_CORE_CACHED_POSITIONS select _i); };
-        } forEach _cNames;
-    };
-    if (count _contested == 0) exitWith { 0 };
-    private _bestGlobal = _contested select 0;
-    private _globalPDist = 1e10;
+    if (isNil "MISSION_CORE_CACHED_POSITIONS") exitWith { 0 };
+    // Resolve the marker we were pointed at (the loop passes its cached position).
+    private _mkrName = "";
+    private _mi = MISSION_CORE_CACHED_POSITIONS findIf { ((_x select 1) distance2D _targetPos) < 60 };
+    if (_mi >= 0) then { _mkrName = (MISSION_CORE_CACHED_POSITIONS select _mi) select 0; };
+    if (_mkrName == "") exitWith { 0 };
+
+    // RULE 1 - enemies physically inside it. Players + assault-classified groups only, so a
+    // stray idle patrol walking past never marks a marker "in need".
+    private _foes = [];
+    { if (alive _x) then { _foes pushBack _x }; } forEach allPlayers;
     {
-        private _mPos = _x select 1;
-        private _pd = 1e10;
-        { private _d = _x distance _mPos; if (_d < _pd) then { _pd = _d; }; } forEach _players;
-        if (_pd < _globalPDist) then { _globalPDist = _pd; _bestGlobal = _x; };
-    } forEach _contested;
-    private _count = 0;
-    private _footCount = 0;
-    {
-        private _grp = _x;
-        if (!isNull _grp &&
-            { count units _grp > 0 } &&
-            { _grp getVariable [_sideVar, false] } &&
-            { !(_grp getVariable ["MISSION_CORE_AA_DEFENSE", false]) } &&
-            { !(_grp getVariable ["MISSION_CORE_DEFENSE_GROUP", false]) } &&
-            { (_grp getVariable ["MISSION_CORE_ORDER", ""]) in ["", "defend", "engage", "attack", "counterattack", "reinforce"] }) then {
-            // A squad the player-hunt director committed stays on its hunt - the commander never
-            // yanks a hunting squad to a different contested marker mid-sweep.
-            if ((_grp getVariable ["MISSION_CORE_HUNT_KEY", ""]) != "") then { continue; };
-            // A squad STAGED but not yet released for a quadrant is owned by the quadrant loop -
-            // committing it here would empty the staging queue and stall the quadrant response.
-            if ([_grp] call MISSION_CORE_fnc_isQuadrantStaged) then { continue; };
-            // A squad already RELEASED onto a quadrant patrol is owned by the quadrant loop too -
-            // its sweep must never collapse onto the marker center (sendCounterAttack has the same
-            // choke-point guard).
-            if ((_grp getVariable ["MISSION_CORE_ORDER", ""]) == "engage" && { (_grp getVariable ["MISSION_CORE_QUAD_MARKER", ""]) != "" }) then { continue; };
-            private _gPos = getPos leader _grp;
-            // PERMANENT RULE: a group that spawned from a contested zone defends ITS OWN fight -
-            // never march a zone's garrison to a DIFFERENT contested zone. If this group's origin
-            // marker is itself a contested zone, that zone is its target.
-            private _ownZone = [];
-            private _ownName = _grp getVariable ["MISSION_CORE_ORIGIN_MARKER", ""];
-            if (_ownName != "") then {
-                _ownZone = _contested select { (_x select 0) == _ownName } param [0, []];
-            };
-            // PERMANENT RULE (HOME GARRISONS): a group in defensive posture (order "defend") is its
-            // marker's garrison - it defends ONLY its own marker and is NEVER committed to a
-            // different / "best-global" contested zone. Its own-marker fight is served by the
-            // own-zone path below; if its own marker is not contested it stays home and guards it.
-            if ((_grp getVariable ["MISSION_CORE_ORDER", ""]) == "defend" && { count _ownZone == 0 }) then { continue; };
-            // Preferred: the contested marker closest to a player among those within 1500m of the
-            // group. Fallback: the overall contested marker closest to a player (far patrols).
-            private _bestMkr = if (count _ownZone > 0) then { _ownZone } else { _bestGlobal };
-            private _bestPDist = if (count _ownZone > 0) then { -1 } else { _globalPDist };
-            // Own-zone groups never get re-assigned to a different contested marker - they defend
-            // their own fight.
-            if (count _ownZone == 0) then {
-                {
-                    private _mPos = _x select 1;
-                    if (_gPos distance _mPos <= 1500) then {
-                        private _pDist = 1e10;
-                        { private _pd = _x distance _mPos; if (_pd < _pDist) then { _pDist = _pd; }; } forEach _players;
-                        if (_pDist < _bestPDist) then { _bestPDist = _pDist; _bestMkr = _x; };
-                    };
-                } forEach _contested;
-            };
-            if (count _bestMkr > 0) then {
-                // Already dispatched to this exact contested marker: leave it alone. Without this
-                // guard the battle loop / defense watchdog re-issue the assault every couple of
-                // minutes, flipping the group's ORDER and yanking its waypoints back and forth, so
-                // the fight never settles. A group that has already been sent here (via footArrival,
-                // quadrant engage, or a previous commit) is owned by the quadrant/patrol handling and
-                // must NOT be re-routed to the marker center. This check is ORDER-independent because
-                // the defense watchdog can flip the group to "defend"/"attack".
-                if ((_grp getVariable ["MISSION_CORE_DISPATCH_MARKER", ""]) == (_bestMkr select 0)) then { continue; };
-                // Fix 1 (cross-marker ping-pong). The latch above only matches the SPECIFIC best
-                // marker; with two contested markers at once the "best" oscillates as players move,
-                // so the same squad was re-committed every sweep - clearGroupWaypoints + a fresh
-                // truck mount + new MOVE/GETOUT/SAD - the "spam move / spam SAD" and the 97-line
-                // "committed ... to contested" flood. Instead: a group already engaged with ANY
-                // live contested marker is left alone. "Engaged" is ORDER attack/counterattack/
-                // reinforce (dismounted foot squads carry "attack", the armor loop "counterattack")
-                // with its ATTACK_TARGET within ~300m of a contested marker. This subsumes the old
-                // counterattack-only 200m test and is independent of WHICH marker it was sent to.
-                private _cur = _grp getVariable ["MISSION_CORE_ORDER", ""];
-                private _at = _grp getVariable ["MISSION_CORE_ATTACK_TARGET", []];
-                if ((_cur in ["attack", "counterattack", "reinforce"]) && { count _at >= 2 }) then {
-                    if ((_contested findIf { ((_x select 1) distance _at) < 300 }) != -1) then { continue; };
-                };
-                // SNATCH FILTER: a group being pulled into a battle is only eligible when the
-                // defender pickup rules pass (> surface-skips a far away / self-assaulting / already-
-                // there group, and asks the commander before rerouting a player assault squad).
-                // Only non-own-zone commits are "snatches" - a zone's own garrison always defends
-                // its own fight regardless of the filter.
-                if (count _ownZone == 0 && { !([_grp, _bestMkr select 0, _bestMkr select 1] call MISSION_CORE_fnc_canSnatchGroup) }) then { continue; };
-                if ({ vehicle _x == _x } count units _grp == count units _grp) then { _footCount = _footCount + 1; };
-                // _bestMkr is a MISSION_CORE_CACHED_POSITIONS row: [name, pos, typeName, ...,
-                // owner, ..., importance, size]. Size is index 8, NOT index 2 (that is typeName,
-                // and handing that to sendCounterAttack as _targetSize crashed it on `select 0`).
-                private _bmSize = if (count _bestMkr > 8 && { ((_bestMkr select 8) isEqualType []) }) then { _bestMkr select 8 } else { [200, 200, 0] };
-                [_grp, _bestMkr select 1, _bmSize] call MISSION_CORE_fnc_sendCounterAttack;
-                _grp setVariable ["MISSION_CORE_DISPATCH_MARKER", _bestMkr select 0];
-                diag_log format ["AI COMMANDER: committed %1 to contested %2", groupId _grp, _bestMkr select 0];
-                _count = _count + 1;
-            };
+        if (!isNull _x && { [_x] call MISSION_CORE_fnc_isAssaultClassified }) then {
+            { if (alive _x) then { _foes pushBack _x }; } forEach units _x;
         };
     } forEach allGroups;
-    if (_count > 0) then {
-        diag_log format ["AI COMMANDER: committed %1 existing groups (%2 foot) to battle", _count, _footCount];
-    };
-    _count
+    if (!([_mkrName, _side, _foes] call MISSION_CORE_fnc_markerEnemyInside)) exitWith { 0 };
+
+    // RULE 2 - nobody alive in its garrison.
+    if (([_mkrName, _side] call MISSION_CORE_fnc_countMarkerGarrison) > 0) exitWith { 0 };
+
+    // RULE 3 - nobody else already dispatched there (defend senders are counted separately,
+    // so the first defender never blocks the next).
+    if ([_mkrName] call MISSION_CORE_fnc_markerHasDispatch) exitWith { 0 };
+
+    // RULE 4 - garrison slots still open.
+    private _baseline = 0;
+    if (!isNil "MISSION_CORE_GARRISON_BASELINE") then { _baseline = MISSION_CORE_GARRISON_BASELINE getOrDefault [_mkrName, 0]; };
+    _baseline = _baseline max 1;
+    if (([_mkrName] call MISSION_CORE_fnc_defendTally) >= _baseline) exitWith { 0 };
+
+    // Pick the closest FREE group of the side that passes the snatch filter.
+    private _sideVar = "MISSION_CORE_REDFOR";
+    if (_side == WEST) then { _sideVar = "MISSION_CORE_BLUFOR"; };
+    private _contestedKeys = if (isNil "MISSION_CORE_CONTESTED") then { [] } else { keys MISSION_CORE_CONTESTED };
+    private _pool = [];
+    {
+        if (isNull _x) then { continue; };
+        if (!(_x getVariable [_sideVar, false])) then { continue; };
+        private _ldr = leader _x;
+        if (isNull _ldr) then { continue; };
+        if ((_ldr distance2D _targetPos) > _radius) then { continue; };
+        if (!([_x] call MISSION_CORE_fnc_groupFree)) then { continue; };
+        // A squad the player-hunt director committed stays on its hunt - never yank it mid-sweep.
+        if ((_x getVariable ["MISSION_CORE_HUNT_KEY", ""]) != "") then { continue; };
+        // A squad already released onto a quadrant sweep owns its own waypoints.
+        if ((_x getVariable ["MISSION_CORE_ORDER", ""]) == "engage" && { (_x getVariable ["MISSION_CORE_QUAD_MARKER", ""]) != "" }) then { continue; };
+        // PERMANENT OWN-ZONE RULE: a squad whose own marker is contested defends its own fight,
+        // never another contested zone.
+        private _origin = _x getVariable ["MISSION_CORE_ORIGIN_MARKER", ""];
+        if (_origin != "" && { _origin != _mkrName } && { _origin in _contestedKeys }) then { continue; };
+        // HOME GARRISON: an order-"defend" squad stays on its own marker unless that marker is the
+        // one under attack. Standing patrols (order "") are what the defend chain sends.
+        if ((_x getVariable ["MISSION_CORE_ORDER", ""]) == "defend" && { _origin != _mkrName }) then { continue; };
+        if (!([_x, _mkrName, _targetPos] call MISSION_CORE_fnc_canSnatchGroup)) then { continue; };
+        // Never spend a squad whose own home marker forbids it leaving (Factory / Powerplant /
+        // Solar / Depot): sendCounterAttack would refuse the march anyway, so picking it would
+        // just burn a defend slot.
+        if ([_x] call MISSION_CORE_fnc_groupIsNonCombatEffective) then { continue; };
+        _pool pushBack _x;
+    } forEach allGroups;
+    private _grp = [_pool, _targetPos] call MISSION_CORE_fnc_pickClosestFree;
+    if (isNull _grp) exitWith { 0 };
+
+    if (!([_grp, _mkrName] call MISSION_CORE_fnc_dispatchDefend)) exitWith { 0 };
+    1
 };
