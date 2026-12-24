@@ -22,6 +22,43 @@ MISSION_CORE_fnc_getMarkerShape = {
     _r
 };
 
+// Is any living unit hostile to _side inside this marker's ellipse inflated by the shared
+// standoff apron (assaultStandoffRing, default 250m)? Same geometry convention as the
+// contested-presence test in fn_isMarkerContested. Used to gate the long homeward walk of
+// leg-spawned squads: they only start it when no enemy is still near their target marker.
+MISSION_CORE_fnc_markerEnemyNear = {
+    params ["_markerName", "_side"];
+    if (_markerName == "" || { isNil "MISSION_CORE_CACHED_POSITIONS" }) exitWith { false };
+    private _shape = [_markerName] call MISSION_CORE_fnc_getMarkerShape;
+    private _c = _shape select 0;
+    private _edge = ["assaultStandoffRing", 250] call MISSION_CORE_fnc_tune;
+    if !(_edge isEqualType 1) then { _edge = 250; };
+    private _a = (_shape select 1) + _edge;
+    private _b = (_shape select 2) + _edge;
+    private _dir = _shape select 3;
+    private _hit = false;
+    {
+        if (!isNull _x && { alive _x } && { side _x getFriend _side < 0.6 }) then {
+            private _p = getPos _x;
+            private _dx = (_p select 0) - (_c select 0);
+            private _dy = (_p select 1) - (_c select 1);
+            private _rx = _dx * cos _dir - _dy * sin _dir;
+            private _ry = _dx * sin _dir + _dy * cos _dir;
+            if (((_rx * _rx) / (_a * _a)) + ((_ry * _ry) / (_b * _b)) <= 1) exitWith { _hit = true; };
+        };
+    } forEach (_c nearEntities ["Man", ((_a max _b) + 5)]);
+    _hit
+};
+
+// PERMANENT RULE shared by arrival tasking and quadrant staging: outposts and light
+// infrastructure (powerplant / solar / depot) never get a quadrant sweep.
+MISSION_CORE_fnc_markerAllowsQuad = {
+    params ["_loc"];
+    if (count _loc < 3) exitWith { true };
+    private _qType = toLower (_loc select 2);
+    !(_qType == "outpost" || { [_loc] call MISSION_CORE_fnc_isLightInfrastructure })
+};
+
 // PERF: loop-order flip. Instead of scanning every ATTACK_GROUPS entry for EACH candidate marker
 // (N*M string scans + ellipse math per contested call across all loops), this precomputes once per
 // ~1s a map of marker -> [attacking sides with presence in it], iterating attack groups ONCE (M).

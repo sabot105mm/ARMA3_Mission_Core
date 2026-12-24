@@ -16,7 +16,10 @@ MISSION_CORE_fnc_strayRecoveryTick = {
         if (count _contested == 0) then { continue; };
         private _groups = MISSION_CORE_SPAWNED_GROUPS select {
             !isNull _x && { count units _x > 0 } && { _x getVariable [_sideVar, false] } &&
-            { (_x getVariable ["MISSION_CORE_ORDER", ""]) in ["attack", "counterattack", "reinforce"] }
+            { (_x getVariable ["MISSION_CORE_ORDER", ""]) in ["attack", "counterattack", "reinforce"] } &&
+            // Never yank a squad owned by a rolling abstract leg or holding a live authority
+            // task lock: its real owner decides its next move.
+            { !([_x] call MISSION_CORE_fnc_groupBusy) }
         };
         {
             private _grp = _x;
@@ -76,7 +79,7 @@ MISSION_CORE_fnc_strayRecoveryTick = {
             private _last = _grp getVariable ["MISSION_CORE_STRAY_LAST", 0];
             if (time - _last < 90) then { continue; };
             _grp setVariable ["MISSION_CORE_STRAY_LAST", time];
-            diag_log format ["AI STRAY: re-committing %1 %2 (%.0fm from contested %3)", _side, groupId _grp, _d, _mName];
+            diag_log format ["AI STRAY: re-committing %1 %2 (%3m from contested %4)", _side, groupId _grp, round _d, _mName];
             [_grp, _at, _sz] call MISSION_CORE_fnc_sendCounterAttack;
         } forEach _groups;
     } forEach [WEST, EAST];

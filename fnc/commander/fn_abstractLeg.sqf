@@ -472,6 +472,11 @@ MISSION_CORE_fnc_abstractLegMaterialize = {
             _new set [11, "rolling"];
             _new set [12, _grp];
             _legs set [_idx, _new];
+            // OWNERSHIP: the leg row owns this squad while it is rolling; free-group pickers ask
+            // groupRetaskable/groupBusy and are refused, and the tick verifies this stamp before
+            // handoff. Only stamped when the row is actually in the store - an untracked squad
+            // would otherwise never have the stamp cleared.
+            _grp setVariable ["MISSION_CORE_LEG_MARCHING", _id];
         } else {
             // The row is not in the store, so the tick cannot re-materialise it and there is no
             // respawn risk. The squad is simply untracked by the leg layer; it lives in the
@@ -481,6 +486,9 @@ MISSION_CORE_fnc_abstractLegMaterialize = {
         // Legs run on the route the abstract layer already stored - same _path/_cum, no re-plan.
         // The trailing target waypoint comes from applyRouteLegWps.
         [_grp, _row select 6, _row select 7, _frac, _row select 3] call MISSION_CORE_fnc_applyRouteLegWps;
+        // Any non-"claimed" row kind was spawned by the leg (cainf / qcainf / reinf), so tag it
+        // as leg-spawned for the home-return + despawn-on-arrival path (persists for its life).
+        if ((_row select 0) != "claimed") then { _grp setVariable ["MISSION_CORE_LEG_SPAWNED", true]; };
         diag_log format ["ABSTRACT LEG: %1 materialised %2 (id %3) at %4% of route, %5m from destination", _row select 0, groupId _grp, _id, round (_frac * 100), round ((getPosATL (leader _grp)) distance2D (_row select 3))];
         _grp
     };
@@ -497,6 +505,9 @@ MISSION_CORE_fnc_abstractLegHandoff = {
     [_id] call MISSION_CORE_fnc_abstractLegRemove;
     if ((!isNull _grp) && { count units _grp > 0 }) then {
         diag_log format ["ABSTRACT LEG: %1 id %2 HANDOFF %3 -> %4 (%5)", _row select 0, _id, groupId _grp, _row select 3, _reason];
+        // Ownership passes to the arrival script (sendCounterAttack -> task authority). Clear
+        // BEFORE the callback so the executor guard does not refuse the leg's own handoff.
+        _grp setVariable ["MISSION_CORE_LEG_MARCHING", nil];
         // RE-ENTRANCY GUARD. The arrival scripts are the SAME functions the dispatch sites call
         // (fn_sendCounterAttack is both the handoff for a reinforcement leg AND its own dispatch
         // path). Without this, handing a leg off re-entered the very function that created it and
@@ -597,6 +608,13 @@ MISSION_CORE_fnc_abstractLegTick = {
                 // account for it. This is NOT a cancellation - nothing is refunded.
                 _actions pushBack [_row, "handoff", 0, "squad destroyed en route"];
             } else {
+                // OWNERSHIP CHECK: a rolling leg only owns a squad that still carries its id.
+                // If another system took the squad over (it should not - guards block that - but
+                // never force-hand a stolen squad back to the leg's old destination), drop the
+                // row without invoking the arrival callback, releasing the cap slot.
+                if ((_grp getVariable ["MISSION_CORE_LEG_MARCHING", -1]) != (_row select 15)) then {
+                    _actions pushBack [_row, "drop", 0, "squad diverted from leg"];
+                } else {
                 private _d = (getPosATL (leader _grp)) distance2D (_row select 3);
                 if (_d <= _finalR) then {
                     _actions pushBack [_row, "handoff", 0, format ["reached final approach (%1m <= %2m)", round _d, _finalR]];
@@ -608,6 +626,7 @@ MISSION_CORE_fnc_abstractLegTick = {
                     if (_frac >= 1) then {
                         _actions pushBack [_row, "handoff", 0, "route complete - forced handoff"];
                     };
+                };
                 };
             };
         };
@@ -621,7 +640,12 @@ MISSION_CORE_fnc_abstractLegTick = {
         if ((_a select 1) == "materialize") then {
             [_row, _a select 2] call MISSION_CORE_fnc_abstractLegMaterialize;
         } else {
-            [_row, _a select 3] call MISSION_CORE_fnc_abstractLegHandoff;
+            if ((_a select 1) == "drop") then {
+                diag_log format ["ABSTRACT LEG: %1 id %2 DROPPED - %3; arrival script not called", _row select 0, _row select 15, _a select 3];
+                [_row select 15] call MISSION_CORE_fnc_abstractLegRemove;
+            } else {
+                [_row, _a select 3] call MISSION_CORE_fnc_abstractLegHandoff;
+            };
         };
     } forEach _actions;
 };

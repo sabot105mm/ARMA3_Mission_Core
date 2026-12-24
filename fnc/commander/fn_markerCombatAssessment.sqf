@@ -163,6 +163,20 @@ MISSION_CORE_fnc_markerCombatAssessment = {
         if (_net >= _askSome) then { _verdict = "REINFORCE"; _useFrac = _useSomeFrac; };
     };
 
-    diag_log format ["DYNAMIC SCARE: %1 tier=%2 atkw=%3 grp=%4 coord=%5 def=%6 cas=%7 net=%8 verdict=%9 useFrac=%10", _locName, _tier, round _atkW, _atkGroups, round _coordination, round _defender, round _casualties, round _net, _verdict, _useFrac];
-    [_net, _verdict, _useFrac]
+    // SCARE DIAL: normalise the net score onto 0..1 so amount/frequency can scale LINEARLY with
+    // how scared the marker is. -1 means the dial is disabled and callers keep their legacy
+    // behaviour (fraction of neighbours, fixed budget-derived squad count, no re-ask timer).
+    private _dial = -1;
+    if ((["scareDialEnabled", 0] call MISSION_CORE_fnc_tune) > 0) then {
+        private _nMin = ["scareNetMin", 0] call MISSION_CORE_fnc_tune;
+        private _nMax = ["scareNetMax", 100] call MISSION_CORE_fnc_tune;
+        _dial = if (_nMax <= _nMin) then {
+            if (_net >= _nMax) then { 1 } else { 0 }
+        } else {
+            linearConversion [_nMin, _nMax, _net, 0, 1, true]
+        };
+    };
+
+    diag_log format ["DYNAMIC SCARE: %1 tier=%2 atkw=%3 grp=%4 coord=%5 def=%6 cas=%7 net=%8 verdict=%9 useFrac=%10 dial=%11", _locName, _tier, round _atkW, _atkGroups, round _coordination, round _defender, round _casualties, round _net, _verdict, _useFrac, _dial];
+    [_net, _verdict, _useFrac, _dial]
 };

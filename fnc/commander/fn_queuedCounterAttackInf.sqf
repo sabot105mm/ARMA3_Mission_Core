@@ -42,6 +42,15 @@ MISSION_CORE_fnc_queuedCounterAttackInf = {
                 true
             };
             MISSION_CORE_REINF_SENT set [_targetName, _rtSent + _rtMen];
+            // CAP LATCH: the re-task path publishes ACTUAL squad strength, which can land exactly
+            // on - or, on the concurrent-writer paths, cross - the ceiling. Stamp the latch on the
+            // crossing for the same reason as the conjure path below: the capture gate in
+            // fn_replenishLoop must be able to see that the neighbourhood is spent.
+            private _rtCap = ["reinfMenCapPerMarker", 200] call MISSION_CORE_fnc_tune;
+            if ((_rtSent + _rtMen) >= _rtCap) then {
+                MISSION_CORE_REINF_EXHAUSTED set [_targetName, true];
+                diag_log format ["DYNAMIC REINF BUDGET: %1 hit its %2-men ceiling (re-tasked release) - neighborhood stands down", _targetName, _rtCap];
+            };
         };
         // NO MISSION_CORE_COMMIT charge: no manpower was spent. These men were already charged when
         // this garrison spawned them.
@@ -169,6 +178,17 @@ MISSION_CORE_fnc_queuedCounterAttackInf = {
     // published this above instead - either way the cap is charged exactly once per promised squad.
     if (!_legTaken && { !_skipConjure } && { _targetName != "" }) then {
         MISSION_CORE_REINF_SENT set [_targetName, (MISSION_CORE_REINF_SENT getOrDefault [_targetName, 0]) + (_template select 2)];
+    };
+    // CAP LATCH: several providers can release in the same scheduler pass, so the queue-time check
+    // above can each see an open ceiling and together cross it (observed: sent=226/200 with
+    // exhaustion=false). Stamp the latch on the crossing so a zone can never sit over cap unlatched
+    // - fn_replenishLoop's capture gate needs this to know the neighbourhood is spent.
+    if (_targetName != "") then {
+        private _capNow = ["reinfMenCapPerMarker", 200] call MISSION_CORE_fnc_tune;
+        if ((MISSION_CORE_REINF_SENT getOrDefault [_targetName, 0]) >= _capNow) then {
+            MISSION_CORE_REINF_EXHAUSTED set [_targetName, true];
+            diag_log format ["DYNAMIC REINF BUDGET: %1 hit its %2-men ceiling (queued release) - neighborhood stands down", _targetName, _capNow];
+        };
     };
     diag_log format ["DYNAMIC QUEUE: released queued counter-attack inf %1 from %2 -> %3", _template select 0, _provName, _targetName];
     // SELF-FEED THE SEQUENCE. Exactly one job per provider sits in the queue at a time, and it

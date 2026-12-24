@@ -117,12 +117,33 @@ MISSION_CORE_fnc_neighborCounterAttack = {
     private _assessOut = [_cLoc, _side] call MISSION_CORE_fnc_markerCombatAssessment;
     private _verdict = _assessOut select 1;
     private _useFrac = _assessOut select 2;
+    private _dial = if (count _assessOut > 3) then { _assessOut select 3 } else { -1 };
     if (_verdict == "HOLD") then {
         diag_log format ["DYNAMIC SCARE GATE: %1 verdict HOLD (scare=%2) - no neighbors asked", _locName, round (_assessOut select 0)];
     };
     // PERMANENT RULE: exitWith is NOT legal inside a then { } block (SQF "Missing ;" parse
     // quirk - see fn_isMarkerContested.sqf:208). The HOLD bail-out must sit at function scope.
     if (_verdict == "HOLD") exitWith {};
+
+    // ---- SCARE DIAL: gate how OFTEN this marker re-asks ----
+    // Higher net scare -> shorter interval. The gate is stamped only when a dispatch is actually
+    // committed below, so a marker that finds nothing to send may ask again on the next sweep.
+    // NOTE: exitWith is NOT used inside the then-block - it would only leave that block, not the
+    // function. The decision is collected in _askBlocked and bailed out at function scope.
+    private _askInterval = -1;
+    private _lastAsk = 0;
+    private _askBlocked = false;
+    if (_dial >= 0) then {
+        private _iMax = ["scareIntervalMax", 120] call MISSION_CORE_fnc_tune;
+        private _iMin = ["scareIntervalMin", 8] call MISSION_CORE_fnc_tune;
+        _askInterval = linearConversion [0, 1, _dial, _iMax, _iMin, true];
+        if (isNil "MISSION_CORE_SCARE_LAST_ASK") then { MISSION_CORE_SCARE_LAST_ASK = createHashMap; };
+        _lastAsk = MISSION_CORE_SCARE_LAST_ASK getOrDefault [_locName, -1e10];
+        if ((time - _lastAsk) < _askInterval) then { _askBlocked = true; };
+    };
+    if (_askBlocked) exitWith {
+        diag_log format ["DYNAMIC SCARE GATE: %1 ask interval not elapsed (dial=%2 -> %3s, last=%4s ago) - no dispatch", _locName, _dial, round _askInterval, round (time - _lastAsk)];
+    };
 
     // Pass [] for _zoneNames so fn_getMarkerNeighbors derives the contested names itself from
     // MISSION_CORE_CONTESTED (it does so whenever the passed list is empty). This used to build a
@@ -151,12 +172,24 @@ MISSION_CORE_fnc_neighborCounterAttack = {
         };
         diag_log format ["DYNAMIC REINF: %1 verdict %2 but ZERO usable neighbors - %3", _locName, _verdict, _cause];
     };
-    // REINFORCE asks only the nearest slice; CRITICAL asks everyone.
-    if (_verdict == "REINFORCE" && { _useFrac < 1 }) then {
-        _neighbors = _neighbors select [0, ceil (count _neighbors * _useFrac)];
-        diag_log format ["DYNAMIC SCARE GATE: %1 verdict REINFORCE (useFrac=%2) - asking %3 closest neighbors", _locName, _useFrac, count _neighbors];
+    // DIAL: raw neighbour count interpolated by net (more scared -> more neighbours asked).
+    // Legacy (dial off): REINFORCE asks the nearest fraction, CRITICAL asks everyone.
+    if (_dial >= 0) then {
+        private _totalN = count _neighbors;
+        private _aMin = ["scareAskMin", 1] call MISSION_CORE_fnc_tune;
+        private _aMax = ["scareAskMax", 10] call MISSION_CORE_fnc_tune;
+        private _askCount = round (linearConversion [0, 1, _dial, _aMin, _aMax, true]);
+        _askCount = (_askCount max 0) min _totalN;
+        _neighbors = _neighbors select [0, _askCount];
+        diag_log format ["DYNAMIC SCARE GATE: %1 verdict %2, dial=%3 -> asking %4/%5 closest neighbors", _locName, _verdict, _dial, _askCount, _totalN];
     } else {
-        diag_log format ["DYNAMIC SCARE GATE: %1 verdict CRITICAL - asking ALL %2 neighbors", _locName, count _neighbors];
+        // REINFORCE asks only the nearest slice; CRITICAL asks everyone.
+        if (_verdict == "REINFORCE" && { _useFrac < 1 }) then {
+            _neighbors = _neighbors select [0, ceil (count _neighbors * _useFrac)];
+            diag_log format ["DYNAMIC SCARE GATE: %1 verdict REINFORCE (useFrac=%2) - asking %3 closest neighbors", _locName, _useFrac, count _neighbors];
+        } else {
+            diag_log format ["DYNAMIC SCARE GATE: %1 verdict CRITICAL - asking ALL %2 neighbors", _locName, count _neighbors];
+        };
     };
 
     // ---- POOL: derived from each provider's own decision, capped per contest ----
@@ -191,8 +224,15 @@ MISSION_CORE_fnc_neighborCounterAttack = {
         // "no budget left", had fn_occupationMonitor's guard see the reinforcing units still inside
         // and flip it straight back, and repeated every sweep as "occupied by WEST". Ownership is
         // decided in ONE place now - the headcount test in fn_occupationMonitor - so this branch
-        // only stops the dispatch. No latch is set either: the next sweep re-asks and may still
-        // find crumbs worth sending.
+        // only stops the dispatch. Below the ceiling no latch is set either: the next sweep re-asks
+        // and may still find crumbs worth sending. AT/OVER the ceiling there is nothing left to
+        // find, so stamp the same exhaustion latch the end-of-dispatch path uses - without it a
+        // zone sits at 2xx/200 with exhaustion=false and fn_replenishLoop's flip gate can never see
+        // that the neighbourhood is spent.
+        if (_sentTotal >= _cap) then {
+            MISSION_CORE_REINF_EXHAUSTED set [_locName, true];
+            diag_log format ["DYNAMIC REINF BUDGET: %1 hit its %2-men ceiling (pool dry) - neighborhood stands down", _locName, _cap];
+        };
         diag_log format ["DYNAMIC REINF POOL: %1 pool too small (pool=%2 <= 10, sent=%3/%4) - giving up support (no ownership change)", _locName, _pool, _sentTotal, _cap];
     };
 
@@ -204,9 +244,9 @@ MISSION_CORE_fnc_neighborCounterAttack = {
     // nothing spawned. Each provider's own ammo now scales (and can zero) its own budget.
 
     // ---- this dispatch is committed ----
-    // Deliberately NOT stamped with a re-eval time. Nothing time-gates the next sweep; the per-contest
-    // cap stamped into MISSION_CORE_REINF_SENT by the providers below is what stops a second wave, and
-    // it grows with each real commitment rather than expiring on a timer.
+    // Legacy: no re-eval time at all - the per-contest cap stamped into MISSION_CORE_REINF_SENT by
+    // the providers below stops a second wave. With the scare dial ON, the re-ask interval is
+    // stamped just below, so a low-scared marker cannot re-dispatch on every commander sweep.
     diag_log format ["DYNAMIC REINF: %1 verdict %2 committed (zone now %3/%4)", _locName, _verdict, _sentTotal, _cap];
     diag_log format ["DYNAMIC REINF: %1 dispatching (pool=%2)", _locName, _pool];
 
@@ -217,9 +257,14 @@ MISSION_CORE_fnc_neighborCounterAttack = {
     // one pass could stall the AI for minutes. The pacing sleeps are load-shedding, not
     // correctness: they spread squad creation out so the engine is never hit with a burst, and
     // they cannot affect whether a squad commits. Detaching keeps that spreading behaviour while
-    // the commander keeps sweeping. The 300s cadence stamp above already prevents a duplicate
-    // dispatch, so two threads can never race on the same marker.
-    [_locName, _locPos, _side, _importance, _cLoc, _pool, _rows, _sentTotal, _cap] spawn MISSION_CORE_fnc_reinforceDispatch;
+    // the commander keeps sweeping. The re-ask gate stamped just below (when the dial is on)
+    // prevents a duplicate dispatch; without the dial the per-contest cap does that job.
+    // Stamp the re-ask gate only now that a dispatch is really committed (see the dial gate above).
+    if (_askInterval >= 0) then {
+        if (isNil "MISSION_CORE_SCARE_LAST_ASK") then { MISSION_CORE_SCARE_LAST_ASK = createHashMap; };
+        MISSION_CORE_SCARE_LAST_ASK set [_locName, time];
+    };
+    [_locName, _locPos, _side, _importance, _cLoc, _pool, _rows, _sentTotal, _cap, _dial] spawn MISSION_CORE_fnc_reinforceDispatch;
 };
 
 // REINFORCE DISPATCH - the spawned half of neighbor reinforcement. Runs on its own thread: it
@@ -227,7 +272,7 @@ MISSION_CORE_fnc_neighborCounterAttack = {
 // spend against the zone's pool, and applies the ceiling / gate consequences. It is a separate
 // function purely so the commander loop can return immediately; the logic is unchanged.
 MISSION_CORE_fnc_reinforceDispatch = {
-    params ["_locName", "_locPos", "_side", "_importance", "_cLoc", "_pool", "_rows", "_sentTotal", "_cap"];
+    params ["_locName", "_locPos", "_side", "_importance", "_cLoc", "_pool", "_rows", "_sentTotal", "_cap", ["_dial", -1]];
 
     // The counter-attack ammo cost is charged to the PROVIDERS as they commit, inside the walk
     // below - not here against the target. The target is receiving help and must not pay for it
@@ -319,7 +364,18 @@ private _sentMen = 0;
                             };
                         };
                         // ceil/floor/round/sqrt are UNARY prefix operators: `ceil x`, never `x ceil`.
+                        // SCARE DIAL: squads this neighbour sends at a time, interpolated by net. The
+                        // TOTAL is NOT fixed here - each provider commits from its own budget and the
+                        // sum is bounded only by the 200-man pool / reserve gate below.
                         private _groups = (ceil (_provBudget / 8)) min 5;
+                        if (_dial >= 0) then {
+                            private _gMin = ["scareGroupsMin", 3] call MISSION_CORE_fnc_tune;
+                            private _gMax = ["scareGroupsMax", 10] call MISSION_CORE_fnc_tune;
+                            _groups = round (linearConversion [0, 1, _dial, _gMin, _gMax, true]);
+                            // At least 1: a 0-group provider would be latched out as "could not
+                            // commit" even though the dial, not its budget, was the limit.
+                            _groups = (_groups max 1) min 10;
+                        };
                         // Did this provider actually put men on the map, or did every squad it tried
                         // to raise become an abstract leg? Set by the spawn branch below and read by
                         // the post-loop ammo charge. Reset per provider.

@@ -60,6 +60,7 @@ MISSION_CORE_fnc_abstractWatcherReabstract = {
     // there is no sane way to park a squad that is embarked - let it finish.
     if (_grp getVariable ["MISSION_CORE_BOAT_TRANSIT", false]) exitWith { false };
     { _x hideObjectGlobal true; _x enableSimulationGlobal false; } forEach units _grp;
+    _grp setVariable ["MISSION_CORE_LEG_MARCHING", nil];
     _grp setVariable ["MISSION_CORE_ABSTRACT_CLAIMED", true];
     _grp setVariable ["MISSION_CORE_IDLE", false];
     _grp setVariable ["MISSION_CORE_PATROLLING", false];
@@ -107,7 +108,7 @@ MISSION_CORE_fnc_abstractWatcherTick = {
         if ((_row select 11) == "rolling") then {
             private _id = _row select 15;
             private _grp = _row select 12;
-            if (!isNull _grp && { count units _grp > 0 }) then {
+            if (!isNull _grp && { count units _grp > 0 } && { (_grp getVariable ["MISSION_CORE_LEG_MARCHING", -1]) == _id }) then {
                 if !(_grp getVariable ["MISSION_CORE_BOAT_TRANSIT", false]) then {
                     private _pos = getPosATL (leader _grp);
                     private _entry = MISSION_CORE_ABSTRACT_WATCH getOrDefault [_id, []];

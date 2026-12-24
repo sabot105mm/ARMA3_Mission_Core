@@ -1,6 +1,22 @@
 
 MISSION_CORE_fnc_restartPatrol = {
-    params ["_group"];
+    params ["_group", ["_targetMarker", ""]];
+    // A live authority duty lock owns this squad; its own release path clears the key before
+    // calling here. Never scrap a task another loop still holds.
+    if ([_group] call MISSION_CORE_fnc_hasLiveTaskLock) exitWith {};
+    // LEG-SPAWNED squads: restartPatrol sends them ALL THE WAY BACK to their provider marker.
+    // That long walk is only allowed when no enemy is still near the target marker they were
+    // fighting at. Ordinary orders keep the existing 100m enemyVeryNear rule in the task loop.
+    private _deferHome = false;
+    if ((_group getVariable ["MISSION_CORE_LEG_SPAWNED", false]) && { !isNull (leader _group) }) then {
+        private _tm = _targetMarker;
+        if (_tm == "") then { _tm = [_group] call MISSION_CORE_fnc_taskTargetMarker; };
+        if ((_tm != "") && { [_tm, side (leader _group)] call MISSION_CORE_fnc_markerEnemyNear }) then {
+            _deferHome = true;
+            diag_log format ["PATROL: %1 home return deferred - enemy near target %2", groupId _group, _tm];
+        };
+    };
+    if (_deferHome) exitWith {};
     // Groups on a one-way attack task never revert to their old patrol waypoints - they stay on
     // the task. Defend/engage groups are temporary combat states and may resume patrol.
     // "staging" is the staged-assault edge hold: those groups are committed to an assault.
@@ -67,6 +83,11 @@ MISSION_CORE_fnc_restartPatrol = {
             private _startWp = _wps select 0;
             { if (waypointType _x != "CYCLE") exitWith { _startWp = _x; }; } forEach _wps;
             _group setCurrentWaypoint _startWp;
+            if (_group getVariable ["MISSION_CORE_LEG_SPAWNED", false]) then {
+                // Reached home -> despawn instead of settling into the patrol cycle here.
+                _startWp setWaypointScript "fnc\commander\transport_legArrive.sqf";
+                diag_log format ["LEG RETURN: %1 heading home to %2 - despawn on arrival", groupId _group, _markerCenter];
+            };
         };
         leader _group setVariable ["MISSION_CORE_PATROLLING", true];
     } else {

@@ -26,8 +26,7 @@ MISSION_CORE_fnc_quadrantEngage = {
     // PERMANENT RULE: Outposts and light infrastructure (Powerplants / Solar) are tiny markers -
     // a quadrant sweep collapses the whole defense onto the player's exact feet. They never get the
     // quadrilateral sweep/SAD order; the garrison simply holds its own marker.
-    private _qType = toLower (_loc select 2);
-    if (_qType == "outpost" || { [_loc] call MISSION_CORE_fnc_isLightInfrastructure }) exitWith { false };
+    if (!([_loc] call MISSION_CORE_fnc_markerAllowsQuad)) exitWith { false };
     private _mkrArea = _loc select 1;
     private _size = if (count _mkrArea > 1) then { _mkrArea select 1 } else { [200, 200] };
     private _dir = if (count _mkrArea > 2) then { _mkrArea select 2 } else { 0 };
@@ -101,6 +100,8 @@ MISSION_CORE_fnc_quadrantEngage = {
                 { { vehicle _x == _x } count units _x == count units _x } &&
                 { (leader _x) distance _locPos <= _engageRadius } &&
                 { !(_x in _stagedGroups) } &&
+                // Never stage a squad owned by a rolling abstract leg or holding a live task lock.
+                { !([_x] call MISSION_CORE_fnc_groupBusy) } &&
                 // Dismounted counter-attack squads queued by splitAfterDismount are already in the
                 // backlog - never re-stage them, even if the driving player shifted a few meters and
                 // the target-position match above missed them.

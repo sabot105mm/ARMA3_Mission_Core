@@ -6,6 +6,31 @@ MISSION_CORE_fnc_sendCounterAttack = {
     // re-task, stuck watchdog...) funnels through here, so one choke-point guard keeps them from
     // collapsing the quadrant sweep back onto a single marker-center SAD after release.
     if ((_group getVariable ["MISSION_CORE_ORDER", ""]) == "engage" && { (_group getVariable ["MISSION_CORE_QUAD_MARKER", ""]) != "" }) exitWith { false };
+    // ROLLING LEG OWNERSHIP: a squad materialised by an abstract leg is owned by that leg (its
+    // arrival script retasks it at handoff). Refuse any other re-task while the stamp is set.
+    private _legMarching = _group getVariable ["MISSION_CORE_LEG_MARCHING", -1];
+    if (_legMarching >= 0) exitWith {
+        diag_log format ["LEG MARCH: %1 not re-tasked - owned by abstract leg %2", groupId _group, _legMarching];
+        false
+    };
+    // LIVE AUTHORITY DUTY LOCK: only its own executor call may proceed. dispatchDefend claims a
+    // defend task for this marker immediately before calling here, so allow that one same-marker
+    // defend case; refuse every other would-be takeover so the old lock cannot go stale.
+    private _liveBlocked = false;
+    if ([_group] call MISSION_CORE_fnc_hasLiveTaskLock) then {
+        private _taskKind = _group getVariable ["MISSION_CORE_TASK_KIND", ""];
+        private _taskMkr = _group getVariable ["MISSION_CORE_TASK_MARKER", ""];
+        private _reqMkr = "";
+        if (!isNil "MISSION_CORE_CACHED_POSITIONS") then {
+            private _rIdx = MISSION_CORE_CACHED_POSITIONS findIf { ((_x select 1) distance2D _targetPos) < 50 };
+            if (_rIdx >= 0) then { _reqMkr = (MISSION_CORE_CACHED_POSITIONS select _rIdx) select 0; };
+        };
+        if (!(_taskKind == "defend" && { (_taskMkr == _reqMkr) || { _reqMkr == "" } })) then {
+            _liveBlocked = true;
+            diag_log format ["SEND C/A: %1 refused - live task %2 (kind=%3 marker=%4, requested=%5)", groupId _group, _group getVariable ["MISSION_CORE_TASK_KEY", ""], _taskKind, _taskMkr, _reqMkr];
+        };
+    };
+    if (_liveBlocked) exitWith { false };
     private _blocked = false;
     // PERMANENT RULE (BLUFOR GARRISONS): a player-recruited garrison (from the recruit menu) is a
     // fortification, not a maneuver unit. It defends and patrols ONLY its assigned marker and is

@@ -387,6 +387,29 @@ class MISSION_CORE_TUNE {
     scareReinfReevalSeconds = 300;   // a marker that dispatched REINFORCE re-asks this often
     scareCritReevalSeconds = 300;    // CRITICAL keeps asking every neighbor on the same cadence
 
+    // ----- SCARE DIAL (net scare -> LINEAR amount / frequency) -----
+    // The scare verdict still decides HOLD vs ask. When enabled the dial below replaces the
+    // derived "few neighbours" / budget-squad chain and the fixed arrival parity with raw
+    // numbers interpolated LINEARLY by the net score:
+    //     dial = clamp01((net - scareNetMin) / (scareNetMax - scareNetMin))
+    //     neighbours asked      = lerp(scareAskMin      -> scareAskMax)       (more net = more)
+    //     groups per neighbour   = lerp(scareGroupsMin   -> scareGroupsMax)    (more net = more)
+    //     re-ask interval (s)   = lerp(scareIntervalMax -> scareIntervalMin)  (more net = sooner)
+    //     quadrant share        = lerp(scareQuadShareMin -> scareQuadShareMax) (more net = more quads)
+    // Net = (attacker weight - defender weight) * sizeDampen, from fn_markerCombatAssessment.
+    // Set scareDialEnabled = 0 for the legacy behaviour (0.4 neighbours, budget squads, parity).
+    scareDialEnabled = 1;
+    scareNetMin = 0;                 // net at dial 0 (calm)
+    scareNetMax = 100;               // net at dial 1 (overrun)
+    scareAskMin = 1;                 // neighbours asked at dial 0
+    scareAskMax = 10;                // neighbours asked at dial 1
+    scareGroupsMin = 3;              // groups per neighbour per ask at dial 0
+    scareGroupsMax = 10;             // groups per neighbour per ask at dial 1
+    scareIntervalMax = 120;          // seconds between asks at dial 0
+    scareIntervalMin = 8;            // seconds between asks at dial 1
+    scareQuadShareMin = 0.25;        // fraction of arrivals given a quadrant at dial 0
+    scareQuadShareMax = 1.0;         // fraction of arrivals given a quadrant at dial 1
+
     // NEIGHBOR REINFORCEMENT (per contested marker; the pool is the SUM of each provider's own
     // independent decision, so these scale one provider's commitment, not a shared pool).
     reinfMenCapPerMarker = 200;      // hard ceiling on men reinforcing one marker per contest

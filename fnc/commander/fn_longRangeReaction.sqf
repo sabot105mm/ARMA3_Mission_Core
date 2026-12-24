@@ -69,6 +69,7 @@ MISSION_CORE_fnc_longRangeReactionTick = {
                     !isNull _x && { _x getVariable [_sideVar, false] } &&
                     { (_x getVariable ["MISSION_CORE_ARMOR_SLOT", ""]) == "mbt" } &&
                     { { alive _x } count units _x > 0 } &&
+                    { !([_x] call MISSION_CORE_fnc_groupBusy) } &&
                     { (_x getVariable ["MISSION_CORE_ORDER", ""]) in ["", "defend", "engage"] }
                 };
                 if (count _tank > 0) then {
@@ -86,6 +87,7 @@ MISSION_CORE_fnc_longRangeReactionTick = {
                     { { alive _x } count units _x > 0 } &&
                     { { !(_x isKindOf "Man") } count units _x == 0 } &&
                     { (_x getVariable ["MISSION_CORE_ORDER", ""]) in ["", "defend", "engage"] } &&
+                    { !([_x] call MISSION_CORE_fnc_groupBusy) } &&
                     // Never yank a squad that is staged for (or already holding) a quadrant order -
                     // the quadrant response owns those foot groups.
                     { !([_x] call MISSION_CORE_fnc_isQuadrantStaged) } &&

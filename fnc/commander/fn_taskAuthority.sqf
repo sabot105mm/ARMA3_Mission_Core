@@ -60,6 +60,57 @@ MISSION_CORE_fnc_enemyVeryNear = {
     _near
 };
 
+// Does this group hold an authority duty lock that has not expired yet?
+MISSION_CORE_fnc_hasLiveTaskLock = {
+    params ["_grp"];
+    ((_grp getVariable ["MISSION_CORE_TASK_KEY", ""]) != "") &&
+    { time < (_grp getVariable ["MISSION_CORE_TASK_UNTIL", 0]) }
+};
+
+// The marker this group is fighting at: TASK_MARKER > QUAD_MARKER > DEFEND_MARKER >
+// DISPATCH_MARKER > nearest cached marker to ATTACK_TARGET (within 500m).
+MISSION_CORE_fnc_taskTargetMarker = {
+    params ["_grp"];
+    private _m = _grp getVariable ["MISSION_CORE_TASK_MARKER", ""];
+    if (_m == "") then { _m = _grp getVariable ["MISSION_CORE_QUAD_MARKER", ""]; };
+    if (_m == "") then { _m = _grp getVariable ["MISSION_CORE_DEFEND_MARKER", ""]; };
+    if (_m == "") then { _m = _grp getVariable ["MISSION_CORE_DISPATCH_MARKER", ""]; };
+    if (_m == "" && { !isNil "MISSION_CORE_fnc_getLocByPos" }) then {
+        private _at = _grp getVariable ["MISSION_CORE_ATTACK_TARGET", []];
+        if (_at isEqualType [] && { count _at >= 2 }) then {
+            private _row = [_at] call MISSION_CORE_fnc_getLocByPos;
+            if (count _row > 0 && { ((_row select 1) distance2D _at) < 500 }) then { _m = _row select 0; };
+        };
+    };
+    _m
+};
+
+// Clear the per-duty flags that belonged to a task lock which is being released or superseded.
+// DEFEND_MARKER is kept when moving off a defend task because the defend tally reads it.
+MISSION_CORE_fnc_clearDutyVars = {
+    params ["_grp", ["_oldKind", ""]];
+    _grp setVariable ["MISSION_CORE_QUAD_MARKER", ""];
+    _grp setVariable ["MISSION_CORE_QUAD_Q", -1];
+    _grp setVariable ["MISSION_CORE_QUAD_TIME", 0];
+    _grp setVariable ["MISSION_CORE_HUNT_KEY", ""];
+    // The local-hunt registry counts squads by HUNT_LOCAL, so leaving it set would hold a
+    // localHuntMaxPerMarker slot forever and quietly starve the marker of hunts.
+    _grp setVariable ["MISSION_CORE_HUNT_LOCAL", false];
+    _grp setVariable ["MISSION_CORE_HUNT_SOURCE", ""];
+    _grp setVariable ["MISSION_CORE_HUNT_TARGET", objNull];
+    _grp setVariable ["MISSION_CORE_ARRIVAL_DONE", false];
+    if (_oldKind != "defend") then { _grp setVariable ["MISSION_CORE_DEFEND_MARKER", ""]; };
+};
+
+// Busy test for pickers that select by ORDER instead of calling groupFree: a squad owned by a
+// rolling abstract leg, or holding a live authority duty lock, must not be re-tasked/bypassed.
+MISSION_CORE_fnc_groupBusy = {
+    params ["_grp"];
+    if (isNull _grp) exitWith { true };
+    if ((_grp getVariable ["MISSION_CORE_LEG_MARCHING", -1]) >= 0) exitWith { true };
+    [_grp] call MISSION_CORE_fnc_hasLiveTaskLock
+};
+
 // LAYER 1 - may this group hold a task AT ALL? Only the hard, non-negotiable
 // exclusions live here: a dead squad, a fixed emplacement, a gun battery, a
 // squad still riding its truck, a squad already reserved for a quadrant release.
@@ -89,6 +140,11 @@ MISSION_CORE_fnc_groupRetaskable = {
     // Parked out of the world as an abstract leg mid-march: it already has its next task (materialise
     // then re-dispatch). Releasing or re-picking it here would churn a squad that is not on the map.
     if (_grp getVariable ["MISSION_CORE_ABSTRACT_CLAIMED", false]) exitWith { false };
+    // Owned by a ROLLING abstract leg until its handoff (see fn_abstractLeg): the leg's arrival
+    // script is its next task. Free-group pickers must not steal it mid-leg.
+    if ((_grp getVariable ["MISSION_CORE_LEG_MARCHING", -1]) >= 0) exitWith { false };
+    // Embarked in a boat transit, same as riding a truck: it is in transit, not available.
+    if (_grp getVariable ["MISSION_CORE_BOAT_TRANSIT", false]) exitWith { false };
     // Queued for a quadrant release - its next task is already reserved.
     if ([_grp] call MISSION_CORE_fnc_isQuadrantStaged) exitWith { false };
     true
@@ -136,6 +192,10 @@ MISSION_CORE_fnc_claimTask = {
     private _claimed = false;
     if ((_grp getVariable ["MISSION_CORE_TASK_KEY", ""]) != _key) then {
         private _mins = ["retaskTimeoutMinutes", 10] call MISSION_CORE_fnc_tune;
+        private _oldKind = _grp getVariable ["MISSION_CORE_TASK_KIND", ""];
+        // A new key supersedes whatever duty the squad held: clear the old duty's flags first so
+        // they cannot linger and be read by another subsystem.
+        [_grp, _oldKind] call MISSION_CORE_fnc_clearDutyVars;
         _grp setVariable ["MISSION_CORE_TASK_KEY", _key];
         _grp setVariable ["MISSION_CORE_TASK_KIND", _task];
         _grp setVariable ["MISSION_CORE_TASK_MARKER", _marker];
@@ -159,18 +219,14 @@ MISSION_CORE_fnc_releaseTask = {
     private _key = _grp getVariable ["MISSION_CORE_TASK_KEY", ""];
     if (_key == "") exitWith {};
     private _kind = _grp getVariable ["MISSION_CORE_TASK_KIND", ""];
+    // Snapshot the target marker BEFORE the duty vars are cleared - the restartPatrol gate for
+    // leg-spawned squads needs to know which marker this squad was fighting at.
+    private _tgtMkr = [_grp] call MISSION_CORE_fnc_taskTargetMarker;
     _grp setVariable ["MISSION_CORE_TASK_KEY", ""];
     _grp setVariable ["MISSION_CORE_TASK_UNTIL", 0];
     _grp setVariable ["MISSION_CORE_TASK_KIND", ""];
     _grp setVariable ["MISSION_CORE_TASK_MARKER", ""];
-    _grp setVariable ["MISSION_CORE_ARRIVAL_DONE", false];
-    _grp setVariable ["MISSION_CORE_HUNT_KEY", ""];
-    // The local-hunt registry counts squads by HUNT_LOCAL, so leaving it set would hold a
-    // localHuntMaxPerMarker slot forever and quietly starve the marker of hunts.
-    _grp setVariable ["MISSION_CORE_HUNT_LOCAL", false];
-    _grp setVariable ["MISSION_CORE_HUNT_SOURCE", ""];
-    _grp setVariable ["MISSION_CORE_HUNT_TARGET", objNull];
-    _grp setVariable ["MISSION_CORE_QUAD_MARKER", ""];
+    [_grp, _kind] call MISSION_CORE_fnc_clearDutyVars;
     // Clearing the defender stamp returns the squad to the free pool: it no longer counts against
     // any marker's defend cap and no longer blocks a fresh defend dispatch.
     _grp setVariable ["MISSION_CORE_DEFEND_MARKER", ""];
@@ -182,7 +238,7 @@ MISSION_CORE_fnc_releaseTask = {
         _grp setVariable ["MISSION_CORE_DISPATCH_MARKER", ""];
         // Patrol restart refuses engage+hunt+staged groups, so everything the
         // squad was holding has already been cleared above.
-        if (_patrol) then { [_grp] call MISSION_CORE_fnc_restartPatrol; };
+        if (_patrol) then { [_grp, _tgtMkr] call MISSION_CORE_fnc_restartPatrol; };
     };
     diag_log format ["TASK: %1 released %2 (%3) - free for retasking", groupId _grp, _key, _reason];
 };
@@ -409,19 +465,76 @@ MISSION_CORE_fnc_assignFootTask = {
         [_grp, _markerName, _pos, _size, _tgt] spawn MISSION_CORE_fnc_localHuntSweep;
         true
     };
-    // Parity split by arrival order: even arrival -> SAD, odd -> quadrant sweep.
-    if (isNil "MISSION_CORE_ARRIVAL_PARITY") then { MISSION_CORE_ARRIVAL_PARITY = createHashMap; };
-    private _n = MISSION_CORE_ARRIVAL_PARITY getOrDefault [_markerName, 0];
-    MISSION_CORE_ARRIVAL_PARITY set [_markerName, _n + 1];
-    if (_n % 2 == 0) then {
-        [_grp, "sad", _markerName] call MISSION_CORE_fnc_claimTask;
-        [_grp, _markerName, _pos, _tgt] call MISSION_CORE_fnc_issueSadDuty;
+    // QUADRANT SHARE (scare dial): the authority used to hand out quads on a fixed arrival
+    // parity (every 2nd group -> SAD, every 2nd -> quad). Now the SHARE of arriving groups that
+    // get a QUAD instead of a SAD scales LINEARLY with the marker's net scare score: a calm
+    // marker keeps most arrivals on SAD, a hard-pressed one sweeps quadrants with (almost) every
+    // arrival. A per-marker fractional accumulator spreads the share evenly without random
+    // streaks. With the dial off this is exactly the old _n % 2 parity.
+    private _doQuad = false;
+    private _dial = -1;
+    if ((["scareDialEnabled", 0] call MISSION_CORE_fnc_tune) > 0) then {
+        // Cache the assessment per marker for a few seconds - arrivals often come in bursts.
+        if (isNil "MISSION_CORE_SCARE_CACHE") then { MISSION_CORE_SCARE_CACHE = createHashMap; };
+        private _row = MISSION_CORE_SCARE_CACHE getOrDefault [_markerName, []];
+        if (((count _row) < 2) || { time >= (_row select 1) }) then {
+            private _loc = [];
+            if (!isNil "MISSION_CORE_CACHED_POSITIONS") then {
+                private _li = MISSION_CORE_CACHED_POSITIONS findIf { (_x select 0) == _markerName };
+                if (_li >= 0) then { _loc = MISSION_CORE_CACHED_POSITIONS select _li; };
+            };
+            private _d = -1;
+            if (count _loc > 2) then {
+                private _a = [_loc, side _ldr] call MISSION_CORE_fnc_markerCombatAssessment;
+                if (count _a > 3) then { _d = _a select 3; };
+            };
+            _row = [_d, time + 10];
+            MISSION_CORE_SCARE_CACHE set [_markerName, _row];
+        };
+        _dial = _row select 0;
+    };
+    if (_dial >= 0) then {
+        private _sMin = ["scareQuadShareMin", 0.25] call MISSION_CORE_fnc_tune;
+        private _sMax = ["scareQuadShareMax", 1.0] call MISSION_CORE_fnc_tune;
+        private _share = linearConversion [0, 1, _dial, _sMin, _sMax, true];
+        _share = (_share max 0) min 1;
+        if (isNil "MISSION_CORE_QUAD_SHARE_ACC") then { MISSION_CORE_QUAD_SHARE_ACC = createHashMap; };
+        private _acc = (MISSION_CORE_QUAD_SHARE_ACC getOrDefault [_markerName, 0]) + _share;
+        _doQuad = _acc >= 1;
+        if (_doQuad) then { _acc = _acc - 1; };
+        MISSION_CORE_QUAD_SHARE_ACC set [_markerName, _acc];
+        private _tag = if (_doQuad) then { "QUAD" } else { "SAD" };
+        diag_log format ["TASK: QUAD SHARE %1 dial=%2 share=%3 -> %4", _markerName, _dial, _share, _tag];
     } else {
+        // Parity split by arrival order: even arrival -> SAD, odd -> quadrant sweep.
+        if (isNil "MISSION_CORE_ARRIVAL_PARITY") then { MISSION_CORE_ARRIVAL_PARITY = createHashMap; };
+        private _n = MISSION_CORE_ARRIVAL_PARITY getOrDefault [_markerName, 0];
+        MISSION_CORE_ARRIVAL_PARITY set [_markerName, _n + 1];
+        _doQuad = (_n % 2 == 1);
+    };
+    // PERMANENT RULE shared with fn_quadrantRules: outposts and light infrastructure never get a
+    // quadrant sweep (and the quadrant loop will never stage/release one there - a claimed quad
+    // would just be a dead lock until timeout). Fall through to SAD instead.
+    if (_doQuad) then {
+        private _ql = [];
+        if (!isNil "MISSION_CORE_CACHED_POSITIONS") then {
+            private _qi = MISSION_CORE_CACHED_POSITIONS findIf { (_x select 0) == _markerName };
+            if (_qi >= 0) then { _ql = MISSION_CORE_CACHED_POSITIONS select _qi; };
+        };
+        if ((count _ql > 2) && { !([_ql] call MISSION_CORE_fnc_markerAllowsQuad) }) then {
+            _doQuad = false;
+            diag_log format ["TASK: %1 QUAD refused - outpost/light-infrastructure marker, falling back to SAD", _markerName];
+        };
+    };
+    if (_doQuad) then {
         // Hand to the quadrant loop: ORDER "" makes it stageable; footArrival keeps it
         // patrolling aware until a release slot opens.
         [_grp, "quad", _markerName] call MISSION_CORE_fnc_claimTask;
         _grp setVariable ["MISSION_CORE_ORDER", ""];
         [_grp, _pos, side _ldr] call MISSION_CORE_fnc_footArrival;
+    } else {
+        [_grp, "sad", _markerName] call MISSION_CORE_fnc_claimTask;
+        [_grp, _markerName, _pos, _tgt] call MISSION_CORE_fnc_issueSadDuty;
     };
     true
 };
@@ -442,7 +555,17 @@ MISSION_CORE_fnc_taskAuthorityLoop = {
             if ((_grp getVariable ["MISSION_CORE_TASK_KEY", ""]) == "") then { continue };
             private _until = _grp getVariable ["MISSION_CORE_TASK_UNTIL", 0];
             if (time < _until) then { continue };
-            if ([_grp] call MISSION_CORE_fnc_enemyVeryNear) then {
+            // Ordinary duties keep the existing 100m leader-contact rule (enemyVeryNear). A
+            // LEG-SPAWNED squad's release sends it all the way home to its provider, so it only
+            // starts that walk when no enemy is still near its target marker.
+            private _enemyNearTarget = false;
+            if ((_grp getVariable ["MISSION_CORE_LEG_SPAWNED", false]) && { !isNull (leader _grp) }) then {
+                private _tgtMkr = [_grp] call MISSION_CORE_fnc_taskTargetMarker;
+                if (_tgtMkr != "") then {
+                    _enemyNearTarget = [_tgtMkr, side (leader _grp)] call MISSION_CORE_fnc_markerEnemyNear;
+                };
+            };
+            if (([_grp] call MISSION_CORE_fnc_enemyVeryNear) || { _enemyNearTarget }) then {
                 // Renew silently: this repeats every sweep for the whole fight.
                 _grp setVariable ["MISSION_CORE_TASK_UNTIL", time + (_mins * 60)];
             } else {
@@ -455,7 +578,7 @@ MISSION_CORE_fnc_taskAuthorityLoop = {
                     if (!([_grp, _def] call MISSION_CORE_fnc_dispatchDefend)) then {
                         // The executor refused the defend march - put the freed squad back on its
                         // patrol instead of leaving it standing with no waypoints.
-                        [_grp] call MISSION_CORE_fnc_restartPatrol;
+                        [_grp, _def] call MISSION_CORE_fnc_restartPatrol;
                     };
                 } else {
                     [_grp, "timeout"] call MISSION_CORE_fnc_releaseTask;

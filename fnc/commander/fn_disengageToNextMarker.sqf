@@ -29,6 +29,11 @@ MISSION_CORE_fnc_disengageToNextMarker = {
             private _tgt = _x getVariable ["MISSION_CORE_ATTACK_TARGET", [0, 0, 0]];
             private _headingThere = _order in ["counterattack", "reinforce", "attack"] && { _tgt distance _fromPos < 800 };
             if (_headingThere) then {
+                // The group is leaving this marker for another: drop any authority duty lock it
+                // still carries first so the old task can never fire a stale timeout later.
+                if ((_x getVariable ["MISSION_CORE_TASK_KEY", ""]) != "") then {
+                    [_x, "disengage", false] call MISSION_CORE_fnc_releaseTask;
+                };
                 [_x] call MISSION_CORE_fnc_clearGroupWaypoints;
                 _x setVariable ["MISSION_CORE_ORDER", ""];
     // A squad released to stand by is IDLE - it is available for work. ORDER is cleared above but
@@ -40,7 +45,7 @@ MISSION_CORE_fnc_disengageToNextMarker = {
                 _x setVariable ["MISSION_CORE_MARKER_CENTER", _nextPos];
                 _x setVariable ["MISSION_CORE_MARKER_SIZE", _nextSize];
                 _x setVariable ["MISSION_CORE_ORIGIN_MARKER", _nextName];
-                [_x] call MISSION_CORE_fnc_restartPatrol;
+                [_x, _nextName] call MISSION_CORE_fnc_restartPatrol;
                 _disengaged = _disengaged + 1;
             };
         };

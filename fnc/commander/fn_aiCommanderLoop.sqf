@@ -449,7 +449,7 @@ MISSION_CORE_fnc_aiCommanderLoop = {
                     };
                     {
                         if !(leader _x getVariable ["MISSION_CORE_PATROLLING", false]) then {
-                            [_x] call MISSION_CORE_fnc_restartPatrol;
+                            [_x, _markerName] call MISSION_CORE_fnc_restartPatrol;
                         };
                     } forEach _defenders;
                 };

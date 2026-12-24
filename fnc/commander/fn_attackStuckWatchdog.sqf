@@ -17,6 +17,8 @@ MISSION_CORE_fnc_attackStuckWatchdogTick = {
         private _groups = MISSION_CORE_SPAWNED_GROUPS select {
             !isNull _x && { count units _x > 0 } && { _x getVariable [_sideVar, false] } &&
             { (_x getVariable ["MISSION_CORE_ORDER", ""]) in ["attack", "counterattack", "reinforce", "staging"] } &&
+            // Never touch a squad owned by a rolling abstract leg or a live authority task lock.
+            { !([_x] call MISSION_CORE_fnc_groupBusy) } &&
             // PERMANENT RULE: artillery NEVER drops its target marker. A gun battery is excluded
             // here by TAG, not just by order, so even a mis-set order can never let the stale-order
             // release below send a battery back to patrol (which had silently killed its fire).
@@ -63,11 +65,26 @@ MISSION_CORE_fnc_attackStuckWatchdogTick = {
                     };
                     if (count _curAssaultPos > 0 && { _aPos distance2D _curAssaultPos <= 300 }) then { _release = false; };
                 };
-                if (_release) then {
+                // Target marker nearest the abandoned ATTACK_TARGET (for the leg-spawned home
+                // gate and for restartPatrol's target-clear check).
+                private _tgtMkr = "";
+                if (!isNil "MISSION_CORE_fnc_getLocByPos") then {
+                    private _tr = [_at] call MISSION_CORE_fnc_getLocByPos;
+                    if (count _tr > 0 && { ((_tr select 1) distance2D _at) < 500 }) then { _tgtMkr = _tr select 0; };
+                };
+                // LEG-SPAWNED squads: do not start their long walk home while an enemy is still
+                // near the target marker they were fighting at.
+                private _legHeld = false;
+                if ((_grp getVariable ["MISSION_CORE_LEG_SPAWNED", false]) && { _tgtMkr != "" } &&
+                    { [_tgtMkr, side _ldr] call MISSION_CORE_fnc_markerEnemyNear }) then {
+                    _legHeld = true;
+                    diag_log format ["AI COMMANDER: %1 leg-spawned stale release deferred - enemy near target %2", groupId _grp, _tgtMkr];
+                };
+                if (_release && { !_legHeld }) then {
                     diag_log format ["AI COMMANDER: %1 stale %2 order released (no live contested/assault target) - back to patrol", groupId _grp, _grp getVariable ["MISSION_CORE_ORDER", ""]];
                     _grp setVariable ["MISSION_CORE_ORDER", ""];
                     _grp setVariable ["MISSION_CORE_ASSAULT_GROUP", false];
-                    [_grp] call MISSION_CORE_fnc_restartPatrol;
+                    [_grp, _tgtMkr] call MISSION_CORE_fnc_restartPatrol;
                 };
                 continue;
             };

@@ -60,7 +60,7 @@ MISSION_CORE_fnc_splitAfterDismount = {
         {
             private _v = _grp getVariable [_x, nil];
             if (!isNil "_v") then { _newGrp setVariable [_x, _v]; };
-        } forEach ["MISSION_CORE_BLUFOR", "MISSION_CORE_REDFOR", "MISSION_CORE_ORIGIN_MARKER", "MISSION_CORE_IMPORTANCE", "MISSION_CORE_MARKER_CENTER", "MISSION_CORE_GROUP_TYPE", "MISSION_CORE_SUBCAT"];
+        } forEach ["MISSION_CORE_BLUFOR", "MISSION_CORE_REDFOR", "MISSION_CORE_ORIGIN_MARKER", "MISSION_CORE_IMPORTANCE", "MISSION_CORE_MARKER_CENTER", "MISSION_CORE_GROUP_TYPE", "MISSION_CORE_SUBCAT", "MISSION_CORE_LEG_SPAWNED"];
         // If the squad we split off was arriving on a DEFEND task, carry that task across the
         // split: the foot group is the part that actually reached the marker, so it - not the now
         // empty truck group - owns the defend lock. fn_assignFootTask then hands it off to a local

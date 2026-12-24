@@ -209,33 +209,10 @@ MISSION_CORE_fnc_replenishLoop = {
             // present. The neighbor-give-up teardown (budget spent) is handled inside
             // fn_neighborCounterAttack / fn_deactivateNeighborMarkers, and only quiets the
             // SUPPORTING neighborhood, never the marker's own fight.
-            // Flip: walk into the marker AFTER it has abandoned the fight to occupy it. The garrison
-            // must have RETREATED (crossed its determination casualty threshold) AND be gone from
-            // the map (alive == 0) - it is never "captured by wiping", because the garrison
-            // self-replenishes to full template strength while contested and only retreats at
-            // retreatAt. The garrison must ALSO have actually SPAWNED at least once (a baseline
-            // entry is only written after men field) - a player walking into a marker that never
-            // spawned its garrison cannot capture it.
+            // OWNERSHIP FLIPS are decided ONLY in fn_occupationMonitor (retreated/cannot-field
+            // gate + red-vs-blue alive weight inside the marker ellipse). This loop only manages
+            // retreat latches and garrison supply/spawning.
             private _garrisonFielded = _locName in MISSION_CORE_GARRISON_BASELINE;
-            if (_enemyInside && { _alive == 0 } && { _retreated } && { _garrisonFielded }) then {
-                diag_log format ["DYNAMIC CAPTURE: %1 garrison retreated - OCCUPYING", _locName];
-                [_locName, _locPos, _owner, _importance] call MISSION_CORE_fnc_captureMarkerForPlayers;
-                continue;
-            };
-            // GIVE-UP FLIP (local manpower model): the marker bought its garrison out of its OWN
-            // local allotment. Once that pool is SPENT and the neighbors have exhausted their
-            // allotted reinforcement budget, there is nothing left to field - the marker has truly
-            // given up. It flips outright once no enemy is near (within double the marker footprint),
-            // with no walk-in required (the fight is over and nobody is even contesting it).
-            if (_alive == 0 && { _garrisonFielded } && { !_retreated } && { (MISSION_CORE_LOCATION_SUPPLY getOrDefault [_locName, 0]) <= 0 } && { (MISSION_CORE_REINF_EXHAUSTED getOrDefault [_locName, false]) }) then {
-                private _armDist = 2 * ((_ma max _mb) max 10);
-                private _enemyNear = _players findIf { side _x getFriend _owner < 0.6 && { _x distance _locPos < _armDist } } != -1;
-                if (!_enemyNear) then {
-                    diag_log format ["DYNAMIC CAPTURE: %1 manpower spent + neighbors exhausted - GIVING UP (no enemy within %2m)", _locName, round _armDist];
-                    [_locName, _locPos, _owner, _importance] call MISSION_CORE_fnc_captureMarkerForPlayers;
-                    continue;
-                };
-            };
             // Replenish the garrison (manpower flows to the marker) while below baseline, until it
             // retreats. Supplies run while the marker is CONTESTED (full template strength during
             // the fight), or once it and its neighborhood are not contested and the quiet period
@@ -263,6 +240,11 @@ MISSION_CORE_fnc_replenishLoop = {
                     // 5s gap after a marker finishes its whole spawn set before the next marker
                     // replenishes, so the AI never spawns several towns' garrisons back-to-back.
                     if (_replenished > 0) then { sleep 5; };
+                } else {
+                    // SILENT-GATE UN-SILENCED: _funded == 0 iff the marker's OWN pool is empty
+                    // (_want is always >= 1). Without this line a starved garrison looks like
+                    // "replenish is not running" instead of "replenish has no money".
+                    diag_log format ["DYNAMIC REPLENISH: %1 NOT funded - own supply=%2 want=%3 (baseline=%4 alive=%5)", _locName, _local, _want, _baseline, round _alive];
                 };
             };
             // Respawn the garrison when wiped, until it retreats. A contested marker self-replenishes
@@ -279,12 +261,26 @@ MISSION_CORE_fnc_replenishLoop = {
                 private _local = MISSION_CORE_LOCATION_SUPPLY getOrDefault [_locName, 0];
                 private _funded = _local min _want;
                 if (_funded > 0) then { MISSION_CORE_LOCATION_SUPPLY set [_locName, _local - _funded]; };
+                private _replenishedMen = 0;
                 if (_funded > 0) then {
-                    private _replenished = [_loc, _owner, _importance, 0, _baseline, _funded] call MISSION_CORE_fnc_replenishMarker;
-                    if (_replenished < _funded) then {
-                        MISSION_CORE_LOCATION_SUPPLY set [_locName, (MISSION_CORE_LOCATION_SUPPLY getOrDefault [_locName, 0]) + (_funded - _replenished)];
+                    _replenishedMen = [_loc, _owner, _importance, 0, _baseline, _funded] call MISSION_CORE_fnc_replenishMarker;
+                    if (_replenishedMen < _funded) then {
+                        MISSION_CORE_LOCATION_SUPPLY set [_locName, (MISSION_CORE_LOCATION_SUPPLY getOrDefault [_locName, 0]) + (_funded - _replenishedMen)];
                     };
-                    if (_replenished > 0) then { sleep 5; };
+                    if (_replenishedMen > 0) then { sleep 5; };
+                } else {
+                    diag_log format ["DYNAMIC REPLENISH: %1 NOT funded (wiped) - own supply=%2 want=%3 baseline=%4", _locName, _local, _want, _baseline];
+                };
+                // CANNOT RE-FIELD = GARRISON BROKEN. A fielded garrison wiped to 0 with no own
+                // supply to put anyone back (or a spawn that produced nobody) cannot keep fighting.
+                // Latch RETREATED so the ownership gate in fn_occupationMonitor unlocks the marker,
+                // and the spawner slot is released as "retreated" instead of being held by an empty
+                // marker. Without this a contested, unsupplied marker sits at alive=0, supply=0 and
+                // never becomes flippable.
+                if (_garrisonFielded && { _replenishedMen <= 0 }) then {
+                    MISSION_CORE_RETREATED set [_locName, true];
+                    _retreated = true;
+                    diag_log format ["DYNAMIC RETREAT: %1 cannot re-field (own supply=%2, alive=0) - garrison broken, retreated latched", _locName, _local];
                 };
             };
             // GARRISON ARMOR TOP-UP (REQUEST). A garrison tank/APC never orders its own replacement
