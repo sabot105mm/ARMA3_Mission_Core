@@ -64,11 +64,15 @@ MISSION_CORE_fnc_quadrantEngage = {
     //    radius while they march in - they were already heading to this marker on foot, so an
     //    ARRIVED squad outside the 300m ring must not be purged before its release turn.
     MISSION_CORE_QUAD_BACKLOG = MISSION_CORE_QUAD_BACKLOG select {
-        (_x select 0) != _markerName ||
+        ((_x select 0) != _markerName) ||
         { !isNull (_x select 1) &&
           { { alive _x } count units (_x select 1) > 0 } &&
-          { (_x select 1) getVariable ["MISSION_CORE_ORDER", ""] == "" } &&
-          { ((leader (_x select 1)) distance _locPos <= _engageRadius) || { (_x select 1) getVariable ["MISSION_CORE_QUAD_ARRIVED", false] } } }
+          { (((_x select 1) getVariable ["MISSION_CORE_ORDER", ""]) == "" ||
+            { (((_x select 1) getVariable ["MISSION_CORE_ORDER", ""]) == "defendSpawn") &&
+              { ((_x select 1) getVariable ["MISSION_CORE_BLU_DEFEND_MARKER", ""]) == _markerName } }) } &&
+          { ((leader (_x select 1)) distance _locPos <= _engageRadius) ||
+            { (_x select 1) getVariable ["MISSION_CORE_QUAD_ARRIVED", false] } ||
+            { ((_x select 1) getVariable ["MISSION_CORE_ORDER", ""]) == "defendSpawn" } } }
     };
 
     // 3) Stage up to _perTargetMax NEW groups per target per tick, nearest-first, from eligible
@@ -85,23 +89,29 @@ MISSION_CORE_fnc_quadrantEngage = {
         if (time < (MISSION_CORE_QUAD_BATCH_TIMER getOrDefault [_tkey, -1e10])) then { continue; };
         private _stagedThisTick = 0;
         for "_s" from 0 to (_perTargetMax - 1) do {
-            private _stagedGroups = MISSION_CORE_QUAD_BACKLOG select { (_x select 0) == _markerName && { (_x select 2) distance2D _target < 1 } } apply { _x select 1 };
+            // Every squad already queued in this marker's backlog is excluded regardless of its
+            // stored target position - a moving target must never allow a double-stage.
+            private _stagedGroups = MISSION_CORE_QUAD_BACKLOG select { (_x select 0) == _markerName } apply { _x select 1 };
             private _pick = _defenders select {
-                ((_x getVariable ["MISSION_CORE_ORDER", ""] == "") ||
-                // Counter-attack squads join the quadrant response the moment they are on foot
-                // (truck unloaded / sweeping). Only MOUNTED counter-attackers stay out - the
-                // all-on-foot filter below already excludes those, so a rider's transport is never
-                // stolen from under it.
-                { (_x getVariable ["MISSION_CORE_ORDER", ""]) == "counterattack" }) &&
+                (((_x getVariable ["MISSION_CORE_ORDER", ""]) == "") ||
+                 { ((_x getVariable ["MISSION_CORE_ORDER", ""]) == "counterattack") ||
+                   { ((_x getVariable ["MISSION_CORE_ORDER", ""]) == "defendSpawn") &&
+                     { (_x getVariable ["MISSION_CORE_BLU_DEFEND_MARKER", ""]) == _markerName } } }) &&
                 // Never SAD a group still mounted in its transport truck for a quadrant - that has
                 // the truck roll straight at the player. Only on-foot groups participate: the truck
                 // keeps driving in, splitAfterDismount breaks the foot off, and footArrival makes
                 // those foot groups eligible once they're dismounted and sweeping the marker.
                 { { vehicle _x == _x } count units _x == count units _x } &&
-                { (leader _x) distance _locPos <= _engageRadius } &&
+                { ((leader _x) distance _locPos <= _engageRadius) ||
+                  { ((_x getVariable ["MISSION_CORE_ORDER", ""]) == "defendSpawn") &&
+                    { (_x getVariable ["MISSION_CORE_BLU_DEFEND_MARKER", ""]) == _markerName } } } &&
                 { !(_x in _stagedGroups) } &&
                 // Never stage a squad owned by a rolling abstract leg or holding a live task lock.
-                { !([_x] call MISSION_CORE_fnc_groupBusy) } &&
+                // A BLU DEFEND-displaced defender is the exception: its saved lock froze for the
+                // displacement, and the quad claim supersedes it until the restore writes it back.
+                { (!([_x] call MISSION_CORE_fnc_groupBusy)) ||
+                  { ((_x getVariable ["MISSION_CORE_ORDER", ""]) == "defendSpawn") &&
+                    { (_x getVariable ["MISSION_CORE_BLU_DEFEND_MARKER", ""]) == _markerName } } } &&
                 // Dismounted counter-attack squads queued by splitAfterDismount are already in the
                 // backlog - never re-stage them, even if the driving player shifted a few meters and
                 // the target-position match above missed them.
@@ -136,19 +146,23 @@ MISSION_CORE_fnc_quadrantEngage = {
         if ({ alive _x } count units _g == 0) then { continue; };
         // A staged squad whose ORDER became non-empty was hijacked after staging (some re-tasker
         // missed the isQuadrantStaged guard). Log it so the culprit surfaces instead of silently
-        // dropping the squad from the backlog.
+        // dropping the squad from the backlog. A BLU DEFEND-displaced squad keeps ORDER
+        // "defendSpawn" through staging on purpose - it is still valid here.
         private _gOrder = _g getVariable ["MISSION_CORE_ORDER", ""];
-        if (_gOrder != "") then {
+        private _isDisplaced = (_gOrder == "defendSpawn") && { (_g getVariable ["MISSION_CORE_BLU_DEFEND_MARKER", ""]) == _markerName };
+        if ((_gOrder != "") && { !_isDisplaced }) then {
             diag_log format ["AI COMMANDER: QUAD %1 staged %2 hijacked while staged (order=%3) - dropped from backlog", _markerName, groupId _g, _gOrder];
             continue;
         };
         // Tier the patrol box: squads ALREADY on this quadrant define the shrink for the newcomer.
-        // At release time this squad's order is still "" (set inside issueQuadrantSAD), so _pat counts
-        // only the squads already patrolling the same marker+quadrant - the newcomer is one more.
+        // At release time this squad's order is still "" (or "defendSpawn" for a displaced
+        // defender), so _pat counts only the squads already patrolling the same marker+quadrant -
+        // the newcomer is one more.
         private _pat = { (_x getVariable ["MISSION_CORE_ORDER", ""]) == "engage" && { (_x getVariable ["MISSION_CORE_QUAD_MARKER", ""]) == _m } && { (_x getVariable ["MISSION_CORE_QUAD_Q", -1]) == _q } } count _defenders;
-        // LOGIC stamps; the action script above issues only waypoints.
+        // LOGIC stamps; the action script above issues only waypoints. issueQuadrantSAD normally
+        // refuses a non-empty ORDER; a displaced defender's defendSpawn is force-replaced here.
         [_g, "quad", _m] call MISSION_CORE_fnc_claimTask;
-        [_g, _target, _m, _q, _depth, false, _locPos, _size, _dir, (0.9 ^ _pat), _shape] call MISSION_CORE_fnc_issueQuadrantSAD;
+        [_g, _target, _m, _q, _depth, _isDisplaced, _locPos, _size, _dir, (0.9 ^ _pat), _shape] call MISSION_CORE_fnc_issueQuadrantSAD;
         _counts set [_key, (_counts getOrDefault [_key, 0]) + 1];
         MISSION_CORE_QUAD_SENT set [_markerName, (MISSION_CORE_QUAD_SENT getOrDefault [_markerName, 0]) + 1];
         diag_log format ["AI COMMANDER: QUAD released %1 for %2 (targets=%3, releasePerTick=%4, backlog=%5, dispatched=%6)", groupId _g, _markerName, count _targets, _releasePerTick, count MISSION_CORE_QUAD_BACKLOG, MISSION_CORE_QUAD_SENT getOrDefault [_markerName, 0]];

@@ -120,6 +120,9 @@ MISSION_CORE_fnc_groupRetaskable = {
     params ["_grp"];
     if (isNull _grp) exitWith { false };
     if ({ !isNull _x && { alive _x } } count units _grp == 0) exitWith { false };
+    // BLU DEFEND-displaced squads keep their saved order/route and are restored by that path;
+    // no other task-giver may pick them up or release them while they defend.
+    if (!((_grp getVariable ["MISSION_CORE_DEFEND_SAVE", []]) isEqualTo [])) exitWith { false };
     if (_grp getVariable ["MISSION_CORE_AA_DEFENSE", false]) exitWith { false };
     if (_grp getVariable ["MISSION_CORE_AA_TANK", false]) exitWith { false };
     if (_grp getVariable ["MISSION_CORE_STATIC_GUARD", false]) exitWith { false };
@@ -553,6 +556,9 @@ MISSION_CORE_fnc_taskAuthorityLoop = {
             private _grp = _x;
             if (isNull _grp) then { continue };
             if ((_grp getVariable ["MISSION_CORE_TASK_KEY", ""]) == "") then { continue };
+            // BLU DEFEND displacement freezes the squad's saved authority state; its own restore
+            // path releases the quad lock and writes the saved lock back.
+            if (!((_grp getVariable ["MISSION_CORE_DEFEND_SAVE", []]) isEqualTo [])) then { continue };
             private _until = _grp getVariable ["MISSION_CORE_TASK_UNTIL", 0];
             if (time < _until) then { continue };
             // Ordinary duties keep the existing 100m leader-contact rule (enemyVeryNear). A

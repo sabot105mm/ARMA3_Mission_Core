@@ -10,6 +10,10 @@ MISSION_CORE_fnc_aiCommanderLoop = {
         // between frames, not while this loop-body runs.
         private _snapUnits = allUnits;
         private _snapGroups = allGroups;
+        // Per-tick map of WEST markers' defend-gate state; consumed by the post-loop BLU DEFEND
+        // sweep that restores displaced squads once their marker's threat has been clear long
+        // enough (including a marker that has been lost/removed - absent = false).
+        private _bluGate = createHashMap;
         // Refresh the assault-contest map once per tick (throttled to 1/s inside) and snapshot it.
         if (!isNil "MISSION_CORE_fnc_refreshAssaultContest") then { call MISSION_CORE_fnc_refreshAssaultContest; };
         // SINGLE SOURCE OF TRUTH: the side's contested zone list, computed ONCE per tick. This is the
@@ -48,33 +52,24 @@ MISSION_CORE_fnc_aiCommanderLoop = {
                 private _detectRadiusW = 600 + (_importance * 200);
                 private _bluDefenders = [_locPos, _detectRadiusW, _snapGroups] call MISSION_CORE_fnc_getBluDefendersAt;
                 private _bluUnderAttack = [_markerName, WEST, _snapGroups] call MISSION_CORE_fnc_defendGate;
+                _bluGate set [_markerName, _bluUnderAttack];
                 if (_bluUnderAttack) then {
-                    // Defend the MARKER, not the player's position - BLUFOR defenders hold their
-                    // friendly marker center so they never run out into the open chasing a player.
-                    {
-                        if (_x getVariable ["MISSION_CORE_ORDER", ""] != "defendSpawn") then {
-                            _x setVariable ["MISSION_CORE_ORDER", "defendSpawn"];
-                            _x setVariable ["MISSION_CORE_IDLE", false];
-                            _x setVariable ["MISSION_CORE_PATROLLING", false];
-                            leader _x setVariable ["MISSION_CORE_PATROLLING", false];
-                            [_x] call MISSION_CORE_fnc_clearGroupWaypoints;
-                            if ([(vehicle (leader _x))] call MISSION_CORE_fnc_isSoftTransport && { !([(vehicle (leader _x))] call MISSION_CORE_fnc_hasMountedGun) }) then {
-                                private _wpU = _x addWaypoint [_locPos, 100];
-                                _wpU setWaypointType "GETOUT";
-                                _wpU setWaypointSpeed "FULL";
-                                _wpU setWaypointBehaviour "AWARE";
-                            };
-                            private _wp = _x addWaypoint [_locPos, 50];
-                            _wp setWaypointType "SAD";
-                            _wp setWaypointSpeed "FULL";
-                            _wp setWaypointBehaviour "COMBAT";
-                            _x setCurrentWaypoint _wp;
-                            _x setCombatMode "RED";
-                        };
-                    } forEach _bluDefenders;
+                    // Threat units drive BOTH the spread bearing and the defender-quadrant targets.
+                    private _threatUnits = [_markerName, _snapGroups] call MISSION_CORE_fnc_bluDefendThreatUnits;
+                    // Pull candidates into the temporary defendSpawn order, each with its own SAD
+                    // point fanned around the marker, saving its previous order/route first.
+                    [_markerName, _locPos, _importance, _threatUnits, _bluDefenders] call MISSION_CORE_fnc_bluDefendPull;
+                    // Arrived defenders at eligible markers join the quadrant sweep against the
+                    // hostile assault units; outposts/light infrastructure are rejected inside
+                    // fn_quadrantEngage by the permanent markerAllowsQuad rule.
+                    private _quadDefenders = [_markerName] call MISSION_CORE_fnc_bluDefendQuadDefenders;
+                    if ((count _quadDefenders > 0) && { count _threatUnits > 0 }) then {
+                        private _engageRadiusW = 200 + (_importance * 100);
+                        [_loc, _threatUnits, _quadDefenders, _markerName, _locPos, _engageRadiusW] call MISSION_CORE_fnc_quadrantEngage;
+                    };
                 } else {
                     {
-                        if !(leader _x getVariable ["MISSION_CORE_PATROLLING", false]) then {
+                        if (((_x getVariable ["MISSION_CORE_DEFEND_SAVE", []]) isEqualTo []) && { !(leader _x getVariable ["MISSION_CORE_PATROLLING", false]) }) then {
                             [_x] call MISSION_CORE_fnc_restartPatrol;
                         };
                     } forEach _bluDefenders;
@@ -455,5 +450,8 @@ MISSION_CORE_fnc_aiCommanderLoop = {
                 };
             };
         } forEach MISSION_CORE_LOCATIONS;
+        // BLU DEFEND restore pass: prune taken-over squads and give displaced squads their saved
+        // order/route back once their marker's gate has been clear for bluDefendClearGrace seconds.
+        [_bluGate] call MISSION_CORE_fnc_bluDefendSweep;
     };
 };

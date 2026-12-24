@@ -470,6 +470,9 @@ MISSION_CORE_fnc_assaultServerRequestNewSpawnNow = {
     _grp setCombatMode "YELLOW";
     _grp setSpeedMode "FULL";
     _grp setVariable ["MISSION_CORE_BLUFOR", true];
+    // Player-owned assault group marker: the attack-stuck watchdog must never stale-release its
+    // order while BLU DEFEND is temporarily displacing/restoring it.
+    _grp setVariable ["MISSION_CORE_PLAYER_ASSAULT", true];
     _grp setVariable ["MISSION_CORE_ORDER", "attack"];
 
     private _owner = (MISSION_CORE_LOCATIONS select _locIdx) select 5;
@@ -643,6 +646,7 @@ MISSION_CORE_fnc_assaultServerRequestIdle = {
         _hwp setWaypointCombatMode "YELLOW";
         _hwp setWaypointSpeed "LIMITED";
         _grp setCurrentWaypoint _wp;
+        _grp setVariable ["MISSION_CORE_PLAYER_ASSAULT", true];
         _grp setVariable ["MISSION_CORE_ORDER", "hold"];
         _grp setVariable ["MISSION_CORE_ATTACK_TARGET", _targetPos];
         MISSION_CORE_ATTACK_GROUPS set [_grpId, [_grp, _targetName, [], _template, WEST, "hold", _targetPos]];
@@ -671,6 +675,7 @@ MISSION_CORE_fnc_assaultServerRequestIdle = {
             _grp setBehaviour "AWARE";
             _grp setCombatMode "YELLOW";
             _grp setSpeedMode "FULL";
+            _grp setVariable ["MISSION_CORE_PLAYER_ASSAULT", true];
             _grp setVariable ["MISSION_CORE_ORDER", "attack"];
             [netId _grp, _wps, _targetPos] call MISSION_CORE_fnc_applyAssaultWaypointsNet;
             MISSION_CORE_ATTACK_GROUPS set [_grpId, [_grp, _targetName, _wps, _template, WEST, "active", _targetPos]];
@@ -748,6 +753,9 @@ MISSION_CORE_fnc_assaultServerRERecruitSpawnNow = {
     _grp setCombatMode "YELLOW";
     _grp setSpeedMode "FULL";
     _grp setVariable ["MISSION_CORE_BLUFOR", true];
+    // Player-owned assault group marker: the attack-stuck watchdog must never stale-release its
+    // order while BLU DEFEND is temporarily displacing/restoring it.
+    _grp setVariable ["MISSION_CORE_PLAYER_ASSAULT", true];
     _grp setVariable ["MISSION_CORE_ORDER", "attack"];
 
     // Arty re-recruit: a rebuilt artillery platoon must go back through serverArtyDeploy, NOT the
@@ -843,6 +851,7 @@ MISSION_CORE_fnc_assaultServerReleaseStaged = {
         _x params ["_grp", "_grpId", "_template", "_tgtName", "_tgtPos", "_wps"];
         if (isNull _grp || { count units _grp == 0 }) then { continue; };
         if (count _onlyTargets > 0 && { !(_tgtName in _onlyTargets) }) then { _keep pushBack _x; continue; };
+        _grp setVariable ["MISSION_CORE_PLAYER_ASSAULT", true];
         _grp setVariable ["MISSION_CORE_ORDER", "attack"];
         [_grp] call MISSION_CORE_fnc_rearmGroupVehicles;
         private _cmdWps = _grp getVariable ["MISSION_CORE_RECRUIT_LAST_WPS", []];
@@ -888,6 +897,11 @@ MISSION_CORE_fnc_serverMonitorAttackGroups = {
             {
                 private _data = _y;
                 _data params ["_grp", "_target", "_wps", "_tmpl", "_side", "_status", ["_targetPos", [0, 0, 0]]];
+                // A BLU DEFEND-displaced squad is temporarily holding a WEST marker; do not run
+                // the attack lifecycle (hold/refill/target-flip rewrite) over its saved order and
+                // route - BLU DEFEND restores them when the marker is clear (and handles a target
+                // that flipped meanwhile when it validates the restore).
+                private _displaced = !isNull _grp && { !((_grp getVariable ["MISSION_CORE_DEFEND_SAVE", []]) isEqualTo []) };
                 if (_status in ["active", "hold", "staging"] && { isNull _grp || { count units _grp == 0 } }) then {
                     _data set [5, "wiped"];
                     MISSION_CORE_ATTACK_GROUPS set [_x, _data];
@@ -895,7 +909,7 @@ MISSION_CORE_fnc_serverMonitorAttackGroups = {
                     private _owner = _x call MISSION_CORE_fnc_assaultServerOwner;
                     [_owner, format ["Attack group #%1 wiped out!\nOpen recruit menu (X) to re-recruit.", _x]] call MISSION_CORE_fnc_assaultServerHint;
                 } else {
-                    if (_status == "hold" && { !isNull _grp } && { count units _grp > 0 }) then {
+                    if (_status == "hold" && { !isNull _grp } && { count units _grp > 0 } && { !_displaced }) then {
                         private _before = { alive _x } count units _grp;
                         MISSION_CORE_ATTACK_GROUPS set [_x, [_grp, _target, _wps, _tmpl, _side, "hold", _targetPos] call MISSION_CORE_fnc_serverGroupTryRefill];
                         if ({ alive _x } count units _grp > _before) then {
@@ -904,7 +918,7 @@ MISSION_CORE_fnc_serverMonitorAttackGroups = {
                             [_owner, format ["Attack group #%1 refilled to full strength.", _x]] call MISSION_CORE_fnc_assaultServerHint;
                         };
                     } else {
-                        if (_status == "active" && { !isNull _grp } && { count units _grp > 0 } && { !isNil "MISSION_CORE_LOCATIONS" }) then {
+                        if (_status == "active" && { !isNull _grp } && { count units _grp > 0 } && { !_displaced } && { !isNil "MISSION_CORE_LOCATIONS" }) then {
                             private _tLocIdx = MISSION_CORE_LOCATIONS findIf { (_x select 0) == _target };
                             private _flipped = _tLocIdx >= 0 && { ((MISSION_CORE_LOCATIONS select _tLocIdx) select 5) == WEST };
                             if (_flipped) then {

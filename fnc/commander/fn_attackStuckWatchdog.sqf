@@ -23,7 +23,13 @@ MISSION_CORE_fnc_attackStuckWatchdogTick = {
             // here by TAG, not just by order, so even a mis-set order can never let the stale-order
             // release below send a battery back to patrol (which had silently killed its fire).
             { !(_x getVariable ["MISSION_CORE_ARTILLERY", false]) } &&
-            { (_x getVariable ["MISSION_CORE_ARMOR_SLOT", ""]) != "arty" }
+            { (_x getVariable ["MISSION_CORE_ARMOR_SLOT", ""]) != "arty" } &&
+            // Player assault squads (MISSION_CORE_ATTACK_GROUPS) are owned by fn_assaultServer's
+            // lifecycle: a temporarily displaced squad's ORDER is defendSpawn, but its saved
+            // attack order/route must survive for BLU DEFEND to restore, so the stale-order
+            // watchdog must never release it. BLU DEFEND-displaced squads are skipped too.
+            { !(_x getVariable ["MISSION_CORE_PLAYER_ASSAULT", false]) } &&
+            { ((_x getVariable ["MISSION_CORE_DEFEND_SAVE", []]) isEqualTo []) }
         };
         {
             private _grp = _x;

@@ -21,6 +21,9 @@ call compile preprocessFileLineNumbers "fnc\commander\fn_markerWorth.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_getDefendersAt.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_getBluDefendersAt.sqf";
 call compile preprocessFileLineNumbers "fnc\commander\fn_defendGate.sqf";
+// BLU DEFEND displacement: temporary defendSpawn pull + SAD spread + snapshot/restore
+// of the squad's previous order/route, and arrival hand-off into the quadrant sweep.
+call compile preprocessFileLineNumbers "fnc\commander\fn_bluDefend.sqf";
 // TASK / RETASK AUTHORITY. The one "may this group be given a task / taken off the task it holds"
 // decision (fn_snatch.sqf's canSnatchGroup, fn_claimIdleGarrison, the arrival tasking and every
 // expiry path below all ask it instead of writing their own busy-test). Compiled before them for

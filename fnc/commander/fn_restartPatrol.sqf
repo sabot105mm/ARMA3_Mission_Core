@@ -1,6 +1,9 @@
 
 MISSION_CORE_fnc_restartPatrol = {
     params ["_group", ["_targetMarker", ""]];
+    // A BLU DEFEND-displaced squad is under temporary orders with a saved previous order/route:
+    // nothing may reset it to patrol until its own restore path runs.
+    if (!((_group getVariable ["MISSION_CORE_DEFEND_SAVE", []]) isEqualTo [])) exitWith {};
     // A live authority duty lock owns this squad; its own release path clears the key before
     // calling here. Never scrap a task another loop still holds.
     if ([_group] call MISSION_CORE_fnc_hasLiveTaskLock) exitWith {};
