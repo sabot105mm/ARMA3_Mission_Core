@@ -609,7 +609,7 @@ at the bad line and nowhere else.
 
 ---
 
-## 17. `behaviour` getter takes a unit (Object), not a Group — and restore must keep STEALTH
+## 17. `behaviour` getter takes a unit (Object), not a Group; restore all valid behaviours
 
 **Mistake.** In the BLU DEFEND snapshot (`fn_bluDefend.sqf`) I assumed the group-state getters
 all take a Group, mirroring the setters (`_grp setBehaviour ...`):
@@ -642,9 +642,9 @@ The `setBehaviour` **setter** still takes the group (`_grp setBehaviour _beh`).
 _save set ["behaviour", if (isNull _ldr) then { "AWARE" } else { behaviour _ldr }];
 ```
 
-**Also check STEALTH on restore.** `setBehaviour` accepts five values: `"CARELESS"`, `"SAFE"`,
-`"AWARE"`, `"COMBAT"`, `"STEALTH"`. The restore whitelist must include `"STEALTH"` so a stealth
-squad comes back in stealth instead of being normalised to `"AWARE"`:
+**Restore all valid behaviour values.** `setBehaviour` accepts five values: `"CARELESS"`, `"SAFE"`,
+`"AWARE"`, `"COMBAT"`, `"STEALTH"`. The restore whitelist must accept all five so a saved value
+is never normalised away to `"AWARE"`:
 
 ```sqf
 private _savedBeh = _save getOrDefault ["behaviour", "AWARE"];
@@ -654,8 +654,8 @@ _grp setBehaviour _savedBeh;
 
 **Also preserve the Group entity's combat behaviour.** `setBehaviour` on a Group sets every
 unit's behaviour but NOT the Group entity itself. The Group-level behaviour is read with
-`combatBehaviour _grp` and restored with `_grp setCombatBehaviour _savedCBeh` (same five values,
-including `"STEALTH"`; `"ERROR"` means unavailable and must be skipped). Snapshot and restore both:
+`combatBehaviour _grp` and restored with `_grp setCombatBehaviour _savedCBeh` (same five values;
+`"ERROR"` means unavailable and must be skipped). Snapshot and restore both:
 
 ```sqf
 _save set ["combatBehaviour", combatBehaviour _grp];
@@ -721,6 +721,6 @@ normalising restored state.
 22. **Check getter vs setter argument types.** `behaviour` is a unit getter: `behaviour (leader _grp)`,
     not `behaviour _grp` (Group raises "Type Group, expected Object"). `formation` / `speedMode` /
     `combatMode` take the Group. `setBehaviour` accepts CARELESS / SAFE / AWARE / COMBAT / STEALTH —
-    preserve all five on restore, including STEALTH. It also only sets the units, not the Group
+    preserve all five valid values on restore. It also only sets the units, not the Group
     entity: snapshot `combatBehaviour _grp` and restore with `setCombatBehaviour` (same values,
     skip `"ERROR"`). See section 17.

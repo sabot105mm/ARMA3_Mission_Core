@@ -125,7 +125,7 @@ MISSION_CORE_fnc_bluDefendSnapshot = {
     _save set ["formation", formation _grp];
     _save set ["speedMode", speedMode _grp];
     // behaviour getter expects a unit (Object); the group-level setter still restores it.
-    // All five group behaviours are preserved verbatim, including "STEALTH".
+    // All five valid behaviour values are preserved verbatim.
     _save set ["behaviour", if (isNull _ldr) then { "AWARE" } else { behaviour _ldr }];
     // Group-entity behaviour is separate from the units' behaviour: setBehaviour only sets the
     // units, while setCombatBehaviour sets the Group entity itself. Snapshot both.
@@ -231,12 +231,12 @@ MISSION_CORE_fnc_bluDefendRestore = {
     private _form = _save getOrDefault ["formation", "WEDGE"];
     if (_form != "") then { _grp setFormation _form; };
     _grp setSpeedMode (_save getOrDefault ["speedMode", "NORMAL"]);
-    // Preserve STEALTH along with the other four group behaviours accepted by setBehaviour.
+    // Preserve all five group behaviours accepted by setBehaviour.
     private _savedBeh = _save getOrDefault ["behaviour", "AWARE"];
     if !(_savedBeh in ["CARELESS", "SAFE", "AWARE", "COMBAT", "STEALTH"]) then { _savedBeh = "AWARE"; };
     _grp setBehaviour _savedBeh;
     // Restore the Group entity's own combat behaviour as well (setBehaviour above only covered
-    // the units). Valid values include STEALTH; skip on unavailable/ERROR.
+    // the units). Skip on unavailable / ERROR.
     private _savedCBeh = _save getOrDefault ["combatBehaviour", ""];
     if (_savedCBeh in ["CARELESS", "SAFE", "AWARE", "COMBAT", "STEALTH"]) then { _grp setCombatBehaviour _savedCBeh; };
     _grp setCombatMode (_save getOrDefault ["combatMode", "YELLOW"]);
