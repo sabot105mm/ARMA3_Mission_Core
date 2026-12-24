@@ -79,7 +79,6 @@ MISSION_CORE_fnc_garrisonSafeSpawnPos = {
     };
     if (count _pos < 2) then { _pos = [_center] call MISSION_CORE_fnc_ensureLandPos; _usedRung = 4; };
     if (count _pos == 2) then { _pos pushBack 0; };
-    if (count _pos >= 3) then { _pos setDir (random 360); };
     diag_log format ["GARRISON SPAWN: safe pos rung %1 at %2 (enemies within %3m: %4)", _usedRung, mapGridPosition _pos, _minEnemyDist, count (_enemies select { _x distance _pos < _minEnemyDist })];
     _pos
 };

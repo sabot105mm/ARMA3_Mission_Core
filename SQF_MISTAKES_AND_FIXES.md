@@ -671,6 +671,45 @@ normalising restored state.
 
 ---
 
+## 18. `setDir` on a position array — "Type Array, expected Object"
+
+**Mistake.** Left this line in `MISSION_CORE_fnc_garrisonSafeSpawnPos` (`fn_recruitServer.sqf`):
+```sqf
+if (count _pos == 2) then { _pos pushBack 0; };
+if (count _pos >= 3) then { _pos setDir (random 360); };   // _pos is an Array
+```
+
+**RPT.**
+```
+Error in expression < 0; };
+if (count _pos >= 3) then { _pos setDir (random 360); };
+diag_log format >
+  Error position: <setDir (random 360); };
+diag_log format >
+Error setdir: Type Array, expected Object
+File ...fnc\fn_recruitServer.sqf..., line 82
+```
+
+**Cause.** `_pos` is a position array (`[x, y, z]`), and `setDir` only works on an Object (or
+other scene entity with a direction). Position arrays carry no orientation. The jitter it was
+supposed to provide already happens when the candidate position is built with a random angle
+(`_center getPos [_rad, angle + random 22.5]`). Because the error fires before the function's
+`diag_log` and return, `garrisonSafeSpawnPos` aborts and the caller never receives the spot.
+
+**Fix.** Delete the line — the function returns a position array, not a rotated object:
+```sqf
+if (count _pos == 2) then { _pos pushBack 0; };
+diag_log format [...];
+_pos
+```
+
+**Lesson.** Position arrays are geometry only. `setDir` / `setPos` / `setVectorUp` belong to
+Objects; if a helper receives a position (natural for `...SafeSpawnPos` functions), never call
+object commands on it. Randomise placement by choosing a different position/angle, not by
+rotating the coordinate array.
+
+---
+
 ## Rules to follow when writing SQF in this mission
 
 1. **Fix the highest RPT line number first.** It is the root cause; everything below it is cascade.
@@ -724,3 +763,6 @@ normalising restored state.
     preserve all five valid values on restore. It also only sets the units, not the Group
     entity: snapshot `combatBehaviour _grp` and restore with `setCombatBehaviour` (same values,
     skip `"ERROR"`). See section 17.
+23. **Never call object commands on a position array.** `_pos setDir ...` raises
+    "Type Array, expected Object". If a helper returns/uses `[x, y, z]`, randomise placement by
+    choosing a different position/angle, not by rotating the array. See section 18.
