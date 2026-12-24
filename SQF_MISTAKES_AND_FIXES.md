@@ -652,6 +652,18 @@ if !(_savedBeh in ["CARELESS", "SAFE", "AWARE", "COMBAT", "STEALTH"]) then { _sa
 _grp setBehaviour _savedBeh;
 ```
 
+**Also preserve the Group entity's combat behaviour.** `setBehaviour` on a Group sets every
+unit's behaviour but NOT the Group entity itself. The Group-level behaviour is read with
+`combatBehaviour _grp` and restored with `_grp setCombatBehaviour _savedCBeh` (same five values,
+including `"STEALTH"`; `"ERROR"` means unavailable and must be skipped). Snapshot and restore both:
+
+```sqf
+_save set ["combatBehaviour", combatBehaviour _grp];
+// restore:
+private _savedCBeh = _save getOrDefault ["combatBehaviour", ""];
+if (_savedCBeh in ["CARELESS", "SAFE", "AWARE", "COMBAT", "STEALTH"]) then { _grp setCombatBehaviour _savedCBeh; };
+```
+
 **Lesson.** Do not assume a getter and its setter accept the same type: check the RPT's
 `Type X, expected Y` message and pass the expected type. For `behaviour` that means
 `behaviour (leader _grp)`. And keep every valid enum value (including `"STEALTH"`) when
@@ -709,4 +721,6 @@ normalising restored state.
 22. **Check getter vs setter argument types.** `behaviour` is a unit getter: `behaviour (leader _grp)`,
     not `behaviour _grp` (Group raises "Type Group, expected Object"). `formation` / `speedMode` /
     `combatMode` take the Group. `setBehaviour` accepts CARELESS / SAFE / AWARE / COMBAT / STEALTH —
-    preserve all five on restore, including STEALTH. See section 17.
+    preserve all five on restore, including STEALTH. It also only sets the units, not the Group
+    entity: snapshot `combatBehaviour _grp` and restore with `setCombatBehaviour` (same values,
+    skip `"ERROR"`). See section 17.
