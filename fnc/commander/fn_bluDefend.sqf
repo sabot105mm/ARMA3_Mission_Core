@@ -124,7 +124,8 @@ MISSION_CORE_fnc_bluDefendSnapshot = {
     _save set ["leaderPatrolling", if (isNull _ldr) then { false } else { _ldr getVariable ["MISSION_CORE_PATROLLING", false] }];
     _save set ["formation", formation _grp];
     _save set ["speedMode", speedMode _grp];
-    _save set ["behaviour", behaviour _grp];
+    // behaviour getter expects a unit (Object); the group-level setter still restores it.
+    _save set ["behaviour", if (isNull _ldr) then { "AWARE" } else { behaviour _ldr }];
     _save set ["combatMode", combatMode _grp];
     _save set ["curWp", currentWaypoint _grp];
     _save set ["wps", _wps];
