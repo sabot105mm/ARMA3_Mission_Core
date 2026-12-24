@@ -609,6 +609,56 @@ at the bad line and nowhere else.
 
 ---
 
+## 17. `behaviour` getter takes a unit (Object), not a Group — and restore must keep STEALTH
+
+**Mistake.** In the BLU DEFEND snapshot (`fn_bluDefend.sqf`) I assumed the group-state getters
+all take a Group, mirroring the setters (`_grp setBehaviour ...`):
+
+```sqf
+_save set ["formation", formation _grp];
+_save set ["speedMode", speedMode _grp];
+_save set ["behaviour", behaviour _grp];     // <-- runtime type error
+_save set ["combatMode", combatMode _grp];
+```
+
+**RPT.**
+```
+Error in expression <peedMode _grp];
+_save set ["behaviour", behaviour _grp];
+_save set ["combatMode">
+  Error position: <behaviour _grp];
+_save set ["combatMode">
+Error behaviour: Type Group, expected Object
+File ...fnc\commander\fn_bluDefend.sqf..., line 127
+```
+
+**Cause.** `behaviour` is a **unit/Object getter**: pass `leader _grp` (or any live unit).
+`formation`, `speedMode` and `combatMode` do accept the Group. The failure is a runtime error
+inside the snapshot function, so the whole snapshot call aborted and no squad was pulled that tick.
+The `setBehaviour` **setter** still takes the group (`_grp setBehaviour _beh`).
+
+**Fix.**
+```sqf
+_save set ["behaviour", if (isNull _ldr) then { "AWARE" } else { behaviour _ldr }];
+```
+
+**Also check STEALTH on restore.** `setBehaviour` accepts five values: `"CARELESS"`, `"SAFE"`,
+`"AWARE"`, `"COMBAT"`, `"STEALTH"`. The restore whitelist must include `"STEALTH"` so a stealth
+squad comes back in stealth instead of being normalised to `"AWARE"`:
+
+```sqf
+private _savedBeh = _save getOrDefault ["behaviour", "AWARE"];
+if !(_savedBeh in ["CARELESS", "SAFE", "AWARE", "COMBAT", "STEALTH"]) then { _savedBeh = "AWARE"; };
+_grp setBehaviour _savedBeh;
+```
+
+**Lesson.** Do not assume a getter and its setter accept the same type: check the RPT's
+`Type X, expected Y` message and pass the expected type. For `behaviour` that means
+`behaviour (leader _grp)`. And keep every valid enum value (including `"STEALTH"`) when
+normalising restored state.
+
+---
+
 ## Rules to follow when writing SQF in this mission
 
 1. **Fix the highest RPT line number first.** It is the root cause; everything below it is cascade.
@@ -656,3 +706,7 @@ at the bad line and nowhere else.
     `isNull _wp` raises "Type Array, expected Object,Group,...". Guard a waypoint on arity
     (`count _wp >= 2`) / `isEqualType []` instead — after the `isNull` checks for its group/object
     arguments. See section 16.
+22. **Check getter vs setter argument types.** `behaviour` is a unit getter: `behaviour (leader _grp)`,
+    not `behaviour _grp` (Group raises "Type Group, expected Object"). `formation` / `speedMode` /
+    `combatMode` take the Group. `setBehaviour` accepts CARELESS / SAFE / AWARE / COMBAT / STEALTH —
+    preserve all five on restore, including STEALTH. See section 17.
